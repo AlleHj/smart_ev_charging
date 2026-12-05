@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+*.dist-info/
+.env
+.venv
+env/
+venv/
+ENV/
+
+# Test- och verktygscache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# VS Code & OS
+.vscode/
+*.code-workspace
+.DS_Store
+Thumbs.db
+
+# Logs & Home Assistant
+*.log
+.storage/
+!custom_components/smart_ev_charging/
+
+# Lokala AI-agenter och arbetsdokument (skickas ej till GitHub)
+.agents/
+.agent/
+AGENTS.md
+docs/
