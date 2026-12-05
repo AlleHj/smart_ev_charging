@@ -32,8 +32,5 @@ Thumbs.db
 .storage/
 !custom_components/smart_ev_charging/
 
-# Lokala AI-agenter och arbetsdokument (skickas ej till GitHub)
-.agents/
-.agent/
-AGENTS.md
+# Lokala arbetsdokument som skickas ej till GitHub
 docs/
