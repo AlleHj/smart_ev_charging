@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.4.3";
+const CARD_VERSION = "1.4.4";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -748,6 +748,35 @@ class SmartEvChargingCard extends HTMLElement {
     });
 
     const hasAnySelected = decoded.some((b) => b.isSelected);
+    const hasBlockedSchedule = decoded.some((b) => !b.isSched);
+
+    // Skapa skarp 45°-streckning för tider som spärras av laddschemat (kompenserar för SVG:ns breddskalning)
+    const hatchW = Number(Math.max(3.5, (svgW / 340) * 6).toFixed(2));
+    const hatchH = 6;
+    const schedBlockedRails = [];
+    const schedBoundaryLines = [];
+    if (hasBlockedSchedule) {
+      let blockStart = -1;
+      for (let i = 0; i <= count; i++) {
+        const blocked = i < count && !decoded[i].isSched;
+        if (i > 0 && i < count && decoded[i].isSched !== decoded[i - 1].isSched) {
+          const bx = (i * slotW).toFixed(2);
+          schedBoundaryLines.push(
+            `<line x1="${bx}" y1="${padTop - 2}" x2="${bx}" y2="${svgH}" class="sched-boundary-line" />`
+          );
+        }
+        if (blocked && blockStart === -1) {
+          blockStart = i;
+        } else if (!blocked && blockStart !== -1) {
+          const rx = (blockStart * slotW).toFixed(2);
+          const rw = ((i - blockStart) * slotW).toFixed(2);
+          schedBlockedRails.push(
+            `<rect x="${rx}" y="${(svgH - 1.2).toFixed(2)}" width="${rw}" height="2.2" rx="1.1" class="sched-blocked-rail" />`
+          );
+          blockStart = -1;
+        }
+      }
+    }
 
     const rects = [];
     const midnightLines = [];
@@ -781,8 +810,8 @@ class SmartEvChargingCard extends HTMLElement {
         fill = "#6366f1";
         statusLabel = "★ Utvald billigaste kvart";
       } else if (!bar.isSched) {
-        fill = "rgba(148, 163, 184, 0.34)";
-        statusLabel = "Utanför tidsschema";
+        fill = "url(#ev-sched-hatch)";
+        statusLabel = "Ej tillåten tid (laddschema)";
       } else if (bar.isOk) {
         fill = optOn && hasAnySelected ? "rgba(16, 185, 129, 0.34)" : "#10b981";
         statusLabel = optOn ? "Under pristak (ej utvald)" : "Godkänd under pristak";
@@ -799,7 +828,7 @@ class SmartEvChargingCard extends HTMLElement {
             fill="transparent"
           />
           <rect
-            class="chart-bar ${bar.isNow ? "bar-now" : ""} ${bar.isSelected ? "bar-selected" : ""}"
+            class="chart-bar ${bar.isNow ? "bar-now" : ""} ${bar.isSelected ? "bar-selected" : ""} ${!bar.isSched ? "bar-sched-blocked" : ""}"
             x="${x.toFixed(2)}"
             y="${y.toFixed(2)}"
             width="${barW.toFixed(2)}"
@@ -871,13 +900,29 @@ class SmartEvChargingCard extends HTMLElement {
           </span>
         </div>
         <svg class="price-svg" viewBox="0 0 ${svgW} ${svgH}" preserveAspectRatio="none" role="img" aria-label="Kvartsprisgraf">
+          ${
+            hasBlockedSchedule
+              ? `<defs>
+                  <pattern id="ev-sched-hatch" patternUnits="userSpaceOnUse" width="${hatchW}" height="${hatchH}">
+                    <rect width="${hatchW}" height="${hatchH}" fill="rgba(148, 163, 184, 0.20)" />
+                    <path
+                      d="M 0 ${hatchH} L ${hatchW} 0 M ${(-hatchW / 2).toFixed(2)} ${(hatchH / 2).toFixed(2)} L ${(hatchW / 2).toFixed(2)} ${(-hatchH / 2).toFixed(2)} M ${(hatchW / 2).toFixed(2)} ${(hatchH * 1.5).toFixed(2)} L ${(hatchW * 1.5).toFixed(2)} ${(hatchH / 2).toFixed(2)}"
+                      stroke="rgba(100, 116, 139, 0.55)"
+                      stroke-width="${Math.max(0.9, hatchW * 0.22).toFixed(2)}"
+                    />
+                  </pattern>
+                </defs>`
+              : ""
+          }
           ${midnightLines.join("")}
+          ${schedBoundaryLines.join("")}
           ${
             minVal < 0
               ? `<line x1="0" y1="${zeroY.toFixed(2)}" x2="${svgW}" y2="${zeroY.toFixed(2)}" class="zero-line" />`
               : ""
           }
           ${rects.join("")}
+          ${schedBlockedRails.join("")}
           ${
             capY !== null
               ? `<line x1="0" y1="${capY.toFixed(2)}" x2="${svgW}" y2="${capY.toFixed(2)}" class="cap-line" />`
@@ -893,6 +938,11 @@ class SmartEvChargingCard extends HTMLElement {
           }
           <span class="legend-item"><i style="background:#10b981"></i>Under pristak</span>
           <span class="legend-item"><i style="background:#f59e0b"></i>Över pristak</span>
+          ${
+            hasBlockedSchedule
+              ? `<span class="legend-item"><i class="sched-blocked-swatch"></i>Ej tillåten tid (schema)</span>`
+              : ""
+          }
           ${
             capVal !== null
               ? `<span class="legend-item"><i class="cap-swatch"></i>Tak ${formatSvNumber(capVal, 2)} kr</span>`
@@ -2052,6 +2102,15 @@ class SmartEvChargingCard extends HTMLElement {
         stroke-dasharray: 3 3;
         opacity: 0.38;
       }
+      .sched-boundary-line {
+        stroke: #ef4444;
+        stroke-width: 1;
+        stroke-dasharray: 2.5 2.5;
+        opacity: 0.42;
+      }
+      .sched-blocked-rail {
+        fill: rgba(239, 68, 68, 0.55);
+      }
       .chart-bar-group { cursor: pointer; }
       .chart-bar { transition: opacity 0.12s ease; }
       .chart-bar-group:hover .chart-bar { opacity: 0.85; }
@@ -2123,6 +2182,19 @@ class SmartEvChargingCard extends HTMLElement {
         height: 0;
         border-top: 2px dashed #ef4444;
         border-radius: 0;
+      }
+      .legend-item i.sched-blocked-swatch {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        border: 1px solid rgba(100, 116, 139, 0.45);
+        background: repeating-linear-gradient(
+          -45deg,
+          rgba(100, 116, 139, 0.65) 0 2px,
+          rgba(148, 163, 184, 0.2) 2px 4px
+        );
+        border-bottom: 2px solid rgba(239, 68, 68, 0.65);
+        box-sizing: border-box;
       }
 
       /* Metrics Grid */

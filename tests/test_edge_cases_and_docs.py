@@ -7,6 +7,8 @@ import ast
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
 
 import homeassistant.util.dt as dt_util
 from freezegun.api import FrozenDateTimeFactory
@@ -27,6 +29,8 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity_component import DATA_INSTANCES
+from homeassistant.setup import async_setup_component
 
 from custom_components.smart_ev_charging.const import (
     CONF_CHARGER_DEVICE,
@@ -383,6 +387,219 @@ async def test_price_chart_spans_all_downloaded_quarters_from_now_and_toggles_se
     bars_off = st_off.attributes["price_chart_quarters"]
     assert all("sel" not in b and (b["f"] & 1) == 0 for b in bars_off)
     assert st_off.attributes["selected_quarters"] == []
+
+
+async def test_schedule_never_proposes_or_charges_forbidden_times_and_marks_chart(
+    hass: HomeAssistant,
+    elpris_kvart_setup: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Verifierar att laddscheman (både schedule.* och input_boolean.*) strikt respekteras:
+    - Föreslår ALDRIG kvartar på tider som schemat inte tillåter (vare sig urkopplad eller inkopplad).
+    - Laddar ALDRIG under förbjudna tider, även utan kvartsoptimering och vid superlågt pris.
+    - Markerar otillåtna kvartar i price_chart_quarters ((f & 4) == 0) endast när schema blockerar.
+    """
+    await hass.config.async_set_time_zone("Europe/Stockholm")
+    stockholm_tz = ZoneInfo("Europe/Stockholm")
+    t_start = datetime(2026, 12, 10, 19, 0, 0, tzinfo=stockholm_tz)
+    freezer.move_to(t_start)
+
+    # Veckoschema med TVÅ godkända block före kl. 07:00: 19:00-20:00 samt 23:00-06:00.
+    # Tiden 20:00-23:00 samt 06:00-24:00 nästa dag är FÖRBJUDEN!
+    assert await async_setup_component(
+        hass,
+        "schedule",
+        {
+            "schedule": {
+                "strikt_schema": {
+                    "name": "Strikt schema",
+                    "thursday": [
+                        {"from": "19:00:00", "to": "20:00:00"},
+                        {"from": "23:00:00", "to": "24:00:00"},
+                    ],
+                    "friday": [
+                        {"from": "00:00:00", "to": "06:00:00"},
+                    ],
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    action_calls = async_mock_service(hass, EASEE_DOMAIN, EASEE_SERVICE_ACTION_COMMAND)
+    async_mock_service(hass, EASEE_DOMAIN, EASEE_SERVICE_SET_DYNAMIC_CURRENT)
+
+    # Bygg 60 kvartar från 19:00 torsdag till 10:00 fredag:
+    # Förbjudna tider (20:00-23:00 & 06:00-10:00) har extremt lågt pris (0,01 kr),
+    # medan tillåtna tider har 0,80 kr (19:00-20:00) och 0,35 kr (01:00-02:00) resp. 0,60 kr.
+    raw_today: list[dict[str, Any]] = []
+    raw_tomorrow: list[dict[str, Any]] = []
+    for i in range(60):
+        qs = t_start + timedelta(minutes=15 * i)
+        qe = qs + timedelta(minutes=15)
+        is_allowed = (qs.day == 10 and (qs.hour == 19 or qs.hour == 23)) or (
+            qs.day == 11 and 0 <= qs.hour < 6
+        )
+        if not is_allowed:
+            price = 0.01
+        elif qs.day == 11 and qs.hour == 1:
+            price = 0.35
+        elif qs.day == 10 and qs.hour == 19:
+            price = 0.80
+        else:
+            price = 0.60
+        item = {
+            "SEK_per_kWh": price,
+            "time_start": qs.isoformat(),
+            "time_end": qe.isoformat(),
+        }
+        if qs.day == 10:
+            raw_today.append(item)
+        else:
+            raw_tomorrow.append(item)
+
+    hass.states.async_set("sensor.easee_status", "disconnected")
+    hass.states.async_set("switch.easee_enabled", STATE_ON)
+    hass.states.async_set(
+        elpris_kvart_setup,
+        "0.80",
+        {
+            "unit_of_measurement": "SEK/kWh",
+            "price_area": "SE4",
+            "raw_today": raw_today,
+            "tomorrow_hourly_prices_sek": raw_tomorrow,
+        },
+    )
+
+    entry_id = "entry_strict_sched"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_CHARGER_DEVICE: "easee_sched_box",
+            CONF_STATUS_SENSOR: "sensor.easee_status",
+            CONF_CHARGER_ENABLED_SWITCH_ID: "switch.easee_enabled",
+            CONF_PRICE_SENSOR: elpris_kvart_setup,
+            CONF_TIME_SCHEDULE_ENTITY: "schedule.strikt_schema",
+        },
+        entry_id=entry_id,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    smart_sw = ent_reg.async_get_entity_id(
+        "switch", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_SMART_ENABLE_SWITCH}"
+    )
+    opt_sw = ent_reg.async_get_entity_id(
+        "switch", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_OPTIMIZE_QUARTERS_SWITCH}"
+    )
+    dur_sel = ent_reg.async_get_entity_id(
+        "select", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_MAX_CHARGE_DURATION_SELECT}"
+    )
+    reason_sens = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR}"
+    )
+    mode_sens = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR}"
+    )
+    assert smart_sw and opt_sw and dur_sel and reason_sens and mode_sens
+
+    # 1. Förhandsvisning (urkopplad bil) med Max laddtid '1 h' + Billigaste kvartar PÅ:
+    #    Måste välja 01:00-02:00 (0,35 kr) trots att 20:00-23:00 har 0,01 kr, och markera förbjudna staplar!
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: dur_sel, ATTR_OPTION: "1 h"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: opt_sw}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    st_preview = hass.states.get(reason_sens)
+    assert st_preview is not None
+    assert st_preview.attributes["selected_quarters"] == [
+        "2026-12-11 01:00-02:00 (4 kvartar, 0,35 kr/kWh)"
+    ]
+    bars_preview = st_preview.attributes["price_chart_quarters"]
+    # Ingen otillåten kvart får någonsin vara utvald ('sel')!
+    for bar in bars_preview:
+        is_sched = (bar["f"] & 4) != 0
+        if not is_sched:
+            assert "sel" not in bar and (bar["f"] & 1) == 0 and (bar["f"] & 2) == 0
+    assert any((b["f"] & 4) == 0 for b in bars_preview)
+    assert [b["t"] for b in bars_preview if b.get("sel")] == [
+        "01:00",
+        "01:15",
+        "01:30",
+        "01:45",
+    ]
+
+    # 2. Utan optimering (Billigaste kvartar AV, Smartladda PÅ) under FÖRBJUDEN tid kl. 20:15 @ 0,01 kr:
+    #    Får ALDRIG ladda – och om laddaren rapporterar 'charging' pausas den direkt!
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: opt_sw}, blocking=True
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: smart_sw}, blocking=True
+    )
+    t_2015 = datetime(2026, 12, 10, 20, 15, 0, tzinfo=stockholm_tz)
+    freezer.move_to(t_2015)
+    hass.states.async_set("schedule.strikt_schema", STATE_OFF)
+    action_calls.clear()
+    hass.states.async_set("sensor.easee_status", "charging")
+    hass.states.async_set(
+        elpris_kvart_setup,
+        "0.01",
+        {
+            "unit_of_measurement": "SEK/kWh",
+            "price_area": "SE4",
+            "raw_today": raw_today,
+            "tomorrow_hourly_prices_sek": raw_tomorrow,
+        },
+    )
+    await hass.async_block_till_done()
+
+    assert hass.states.is_state(mode_sens, CONTROL_MODE_MANUAL)
+    assert any(c.data.get("action_command") == "pause" for c in action_calls)
+
+    # 3. Booleanskt laddschema (input_boolean.*) som är AV:
+    #    0 kvartar får föreslås och samtliga staplar i grafen ska markeras som spärrade ((f & 4) == 0)!
+    hass.states.async_set("input_boolean.laddschema_knapp", STATE_OFF)
+    hass.states.async_set("sensor.easee_status", "disconnected")
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: opt_sw}, blocking=True
+    )
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **entry.data,
+            CONF_TIME_SCHEDULE_ENTITY: "input_boolean.laddschema_knapp",
+        },
+    )
+    await hass.async_block_till_done()
+
+    st_bool_off = hass.states.get(reason_sens)
+    assert st_bool_off is not None
+    assert st_bool_off.attributes["selected_quarters"] == []
+    assert st_bool_off.attributes["selected_quarters_count"] == 0
+    bars_bool_off = st_bool_off.attributes["price_chart_quarters"]
+    assert all((b["f"] & 4) == 0 and "sel" not in b for b in bars_bool_off)
+
+    # Slå PÅ input_boolean.laddschema_knapp -> direkt tillåts tider och kvartar väljs!
+    hass.states.async_set("input_boolean.laddschema_knapp", STATE_ON)
+    await hass.async_block_till_done()
+    st_bool_on = hass.states.get(reason_sens)
+    assert st_bool_on is not None
+    assert st_bool_on.attributes["selected_quarters_count"] == 4
+    assert all((b["f"] & 4) != 0 for b in st_bool_on.attributes["price_chart_quarters"])
+
+    await hass.data[DATA_INSTANCES]["schedule"].async_remove_entity(
+        "schedule.strikt_schema"
+    )
+    await hass.async_block_till_done()
 
 
 def test_python_files_have_version_stamps_and_docstrings() -> None:

@@ -24,6 +24,7 @@ from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
     EventStateChangedData,
+    EventStateReportedData,
     HassJob,
     HomeAssistant,
     State,
@@ -35,6 +36,7 @@ from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import (
     async_track_point_in_utc_time,
     async_track_state_change_event,
+    async_track_state_report_event,
 )
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
@@ -776,6 +778,17 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._handle_state_change,
                 )
             )
+            schedule_entities = [
+                eid for eid in tracked_entities if eid.startswith("schedule.")
+            ]
+            if schedule_entities:
+                self._unsub_state_listeners.append(
+                    async_track_state_report_event(
+                        self.hass,
+                        schedule_entities,
+                        self._handle_schedule_reported,
+                    )
+                )
 
     @callback
     def async_remove_listeners(self) -> None:
@@ -923,6 +936,11 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_quarter_boundary_reached(self, _triggered_at: datetime) -> None:
         """Triggar omedelbar omvärdering direkt efter ett kvartsskifte."""
         self._unsub_quarter_boundary_timer = None
+        self.async_trigger_immediate_refresh()
+
+    @callback
+    def _handle_schedule_reported(self, _event: Event[EventStateReportedData]) -> None:
+        """Triggar omedelbar omvärdering när ett schedule.*-objekt sparas om i HA UI."""
         self.async_trigger_immediate_refresh()
 
     @callback
@@ -1733,6 +1751,61 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         return True
 
+    @classmethod
+    def _is_period_allowed_by_effective_schedule(
+        cls,
+        period: PricePeriod,
+        *,
+        time_schedule_configured: bool,
+        time_schedule_active: bool,
+        schedule_ranges: dict[int, list[tuple[int, int]]] | None,
+    ) -> bool:
+        """Kontrollerar strikt (fail-closed) om en kvart tillåts av konfigurerat laddschema.
+
+        Hanterar både veckoscheman (schedule.*) med tidsblock per veckodag och booleanska
+        scheman (input_boolean.*) samt skyddar mot att föreslå kvartar om ett konfigurerat
+        schema är avstängt eller otillgängligt.
+
+        Args:
+            period: Prisperiod att kontrollera (i UTC).
+            time_schedule_configured: True om ett laddschema är valt i inställningarna.
+            time_schedule_active: True om schemaentiteten är 'on' just nu.
+            schedule_ranges: Tillåtna tidsintervall per veckodag från schedule.*, eller None.
+
+        Returns:
+            True endast om perioden är tillåten enligt laddschemat (eller inget schema valts).
+        """
+        if not time_schedule_configured:
+            return True
+        if schedule_ranges is not None:
+            return cls._is_period_allowed_by_schedule(period, schedule_ranges)
+        return time_schedule_active
+
+    @staticmethod
+    def _resolve_optimization_deadline_utc(
+        now: datetime,
+        ready_by_time: time | None,
+        schedule_ranges: dict[int, list[tuple[int, int]]] | None,
+    ) -> datetime | None:
+        """Beräknar effektiv sluttidsgräns för kvartsoptimeringen i UTC.
+
+        Om 'Färdig senast' är valt (t.ex. 07:00) används den sluttiden så att flera godkända
+        schemafönster före sluttiden kan utnyttjas medan förbjudna tider filtreras bort.
+        Om 'Ingen sluttid' är valt begränsas sökningen till slutet av pågående/nästa
+        sammanhängande schemafönster så att nattladdning aldrig skjuts upp till nästa kväll.
+
+        Args:
+            now: Aktuell UTC-tidpunkt.
+            ready_by_time: Vald sluttid i lokal tid eller None ('Ingen sluttid').
+            schedule_ranges: Tillåtna sekundintervall per veckodag eller None.
+
+        Returns:
+            Sluttid i UTC eller None.
+        """
+        if ready_by_time is not None:
+            return compute_ready_by_deadline_utc(now, ready_by_time)
+        return compute_schedule_window_end_utc(now, schedule_ranges)
+
     def _log_selected_quarters_if_changed(
         self,
         *,
@@ -1908,20 +1981,10 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None,
             )
 
-            # Beräkna sluttidsgräns som det tidigaste av:
-            # 1) Vald 'Färdig senast'-tid (t.ex. kl. 07:00 på morgonen)
-            # 2) Slutet på pågående/närmast kommande sammanhängande schemafönster (så optimeringen
-            #    ALDRIG hoppar över dagen till nästa kvälls laddfönster, t.ex. kl. 21:00 imorgon!)
-            candidate_deadlines = [
-                dl
-                for dl in (
-                    compute_ready_by_deadline_utc(now, ready_by_time),
-                    compute_schedule_window_end_utc(now, schedule_ranges),
-                )
-                if dl is not None
-            ]
-            effective_deadline_utc = (
-                min(candidate_deadlines) if candidate_deadlines else None
+            # Beräkna sluttidsgräns utifrån 'Färdig senast' (eller aktuellt nattschemafönster
+            # vid 'Ingen sluttid' så optimeringen aldrig hoppar över till nästa kväll).
+            effective_deadline_utc = self._resolve_optimization_deadline_utc(
+                now, ready_by_time, schedule_ranges
             )
 
             # Filtrera bort kvartar över det hårda pristaket, utanför tidsschemat OCH efter sluttidsgränsen!
@@ -2277,6 +2340,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now: datetime,
         price_periods: list[PricePeriod],
         max_accepted_price_kr: float | None,
+        time_schedule_configured: bool,
+        time_schedule_active: bool,
         schedule_ranges: dict[int, list[tuple[int, int]]] | None,
         limit_seconds: float | None,
         ready_by_time: time | None,
@@ -2285,11 +2350,14 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Påverkar aldrig styrbeslut eller loggar, utan gör att användaren direkt i prisgrafen ser
         vilka kvartar som väljs så fort 'Billigaste kvartar' och en 'Max laddtid' (1–8 h) är valda.
+        Föreslår ALDRIG kvartar på tider som laddschemat inte tillåter.
 
         Args:
             now: Aktuell UTC-tidpunkt.
             price_periods: Publicerade kvartspriser i UTC.
             max_accepted_price_kr: Inställt pristak i SEK/kWh eller None.
+            time_schedule_configured: True om ett laddschema är konfigurerat.
+            time_schedule_active: True om schemaentiteten är 'on' just nu.
             schedule_ranges: Godkända tidsfönster per veckodag eller None.
             limit_seconds: Vald max laddtid i sekunder eller None.
             ready_by_time: Vald sluttid från 'Färdig senast' eller None.
@@ -2298,6 +2366,12 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             Tupel med (valda_starttider_utc, formaterade_kvartsblock, antal_kvartar).
         """
         if limit_seconds is None or max_accepted_price_kr is None:
+            return frozenset(), [], 0
+        if (
+            time_schedule_configured
+            and schedule_ranges is None
+            and not time_schedule_active
+        ):
             return frozenset(), [], 0
 
         remaining_seconds = max(0.0, limit_seconds - self._accumulated_charge_seconds)
@@ -2308,23 +2382,20 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not future_or_current:
             return frozenset(), [], 0
 
-        candidate_deadlines = [
-            dl
-            for dl in (
-                compute_ready_by_deadline_utc(now, ready_by_time),
-                compute_schedule_window_end_utc(now, schedule_ranges),
-            )
-            if dl is not None
-        ]
-        effective_deadline_utc = (
-            min(candidate_deadlines) if candidate_deadlines else None
+        effective_deadline_utc = self._resolve_optimization_deadline_utc(
+            now, ready_by_time, schedule_ranges
         )
 
         eligible_periods = [
             p
             for p in future_or_current
             if p.price_sek <= max_accepted_price_kr
-            and self._is_period_allowed_by_schedule(p, schedule_ranges)
+            and self._is_period_allowed_by_effective_schedule(
+                p,
+                time_schedule_configured=time_schedule_configured,
+                time_schedule_active=time_schedule_active,
+                schedule_ranges=schedule_ranges,
+            )
             and (
                 effective_deadline_utc is None or p.period_end <= effective_deadline_utc
             )
@@ -2362,6 +2433,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now: datetime,
         price_periods: list[PricePeriod],
         max_accepted_price_kr: float | None,
+        time_schedule_configured: bool,
+        time_schedule_active: bool,
         schedule_ranges: dict[int, list[tuple[int, int]]] | None,
         optimize_quarters_enabled: bool,
         selected_start_utcs: frozenset[datetime],
@@ -2372,6 +2445,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now: Aktuell UTC-tidpunkt.
             price_periods: Alla publicerade kvartspriser i UTC från Elpris Kvart.
             max_accepted_price_kr: Aktuellt pristak i SEK/kWh eller None.
+            time_schedule_configured: True om ett laddschema är konfigurerat.
+            time_schedule_active: True om schemaentiteten är 'on' just nu.
             schedule_ranges: Godkända tidsfönster per veckodag eller None.
             optimize_quarters_enabled: True endast när 'Billigaste kvartar' är PÅ.
             selected_start_utcs: Starttider i UTC för utvalda billigaste kvartar.
@@ -2396,15 +2471,21 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 day_label = f"{local_start:%Y-%m-%d}"
 
-            allowed_by_sched = self._is_period_allowed_by_schedule(
-                period, schedule_ranges
+            allowed_by_sched = self._is_period_allowed_by_effective_schedule(
+                period,
+                time_schedule_configured=time_schedule_configured,
+                time_schedule_active=time_schedule_active,
+                schedule_ranges=schedule_ranges,
             )
             within_cap = (
                 max_accepted_price_kr is not None
                 and period.price_sek <= max_accepted_price_kr
             )
+            # Säkerhetsspärr: en kvart utanför schemat kan ALDRIG markeras som utvald!
             is_selected = bool(
-                optimize_quarters_enabled and period.period_start in selected_start_utcs
+                optimize_quarters_enabled
+                and allowed_by_sched
+                and period.period_start in selected_start_utcs
             )
             is_now = period.period_start <= now < period.period_end
             flags = (
@@ -3077,6 +3158,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Om 'Billigaste kvartar' är PÅ men bilen t.ex. är urkopplad eller Smartladda är avstängd,
         # beräkna en skrivskyddad förhandsvisning så att grafen ändå markerar vilka kvartar som väljs!
         # Om 'Billigaste kvartar' är AV nollställs markeringarna alltid direkt.
+        time_schedule_configured = cleaned_time_schedule_id is not None
         if not optimize_quarters_enabled:
             selected_start_utcs = frozenset()
             selected_quarters = []
@@ -3096,6 +3178,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now=now,
                 price_periods=price_periods,
                 max_accepted_price_kr=max_accepted_price_kr,
+                time_schedule_configured=time_schedule_configured,
+                time_schedule_active=time_schedule_active,
                 schedule_ranges=schedule_ranges,
                 limit_seconds=limit_seconds,
                 ready_by_time=ready_by_time,
@@ -3105,6 +3189,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now=now,
             price_periods=price_periods,
             max_accepted_price_kr=max_accepted_price_kr,
+            time_schedule_configured=time_schedule_configured,
+            time_schedule_active=time_schedule_active,
             schedule_ranges=schedule_ranges,
             optimize_quarters_enabled=optimize_quarters_enabled,
             selected_start_utcs=selected_start_utcs,
