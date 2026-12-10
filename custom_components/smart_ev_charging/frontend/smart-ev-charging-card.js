@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.4.1";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -779,8 +779,14 @@ class SmartEvChargingCard extends HTMLElement {
     const rects = [];
     const midnightLines = [];
     const xTicksHtml = [];
-    // Välj lagom etikettsteg på X-axeln beroende på antal nedladdade kvartar (t.ex. var 2:a, 3:e eller 4:e timme)
-    const hourInterval = count <= 36 ? 2 : count <= 72 ? 3 : count <= 112 ? 4 : 6;
+    // Välj minsta jämna timsteg (delare i 24 så 00:00 alltid träffas) som ger minst ~15,5 % avstånd
+    const hourInterval =
+      [1, 2, 3, 4, 6].find((h) => ((4 * h) / Math.max(1, count)) * 100 >= 15.5) || 6;
+    // Konservativ etikettbredd (%) och minimimellanrum (%) så två klockslag ALDRIG kan överlappa
+    // ens på smala mobilskärmar (~280 px kortbredd)
+    const tickWidthPct = 10.5;
+    const minTickGapPct = 3.0;
+    let lastTickRightPct = -Infinity;
 
     decoded.forEach((bar, idx) => {
       const p = Number(bar.p || 0);
@@ -836,23 +842,38 @@ class SmartEvChargingCard extends HTMLElement {
         </g>
       `);
 
-      // X-axeletiketter i HTML (så texten aldrig förvrängs av SVG-skalning)
-      const [hhStr, mmStr] = String(bar.t || "").split(":");
-      const hh = Number(hhStr);
-      const isWholeInterval = mmStr === "00" && !Number.isNaN(hh) && hh % hourInterval === 0;
-      if (idx === 0 || (idx >= 3 && isWholeInterval)) {
-        const pct = ((idx + 0.5) / count) * 100;
-        const alignClass = idx === 0 ? "tick-start" : pct > 94 ? "tick-end" : "";
-        const tickLabel = idx === 0 ? `Nu ${bar.t}` : bar.t === "00:00" ? "00:00" : bar.t;
+      // X-axeletiketter i HTML med strikt kollisionsskydd (bounding-box i %)
+      if (idx === 0) {
         xTicksHtml.push(
-          `<span class="xaxis-tick ${alignClass} ${bar.t === "00:00" && idx > 0 ? "tick-midnight" : ""}" style="left:${pct.toFixed(2)}%">${escapeHtml(tickLabel)}</span>`
+          `<span class="xaxis-tick tick-start" style="left:0%">${escapeHtml(bar.t)}</span>`
         );
+        lastTickRightPct = tickWidthPct;
+      } else {
+        const [hhStr, mmStr] = String(bar.t || "").split(":");
+        const hh = Number(hhStr);
+        const isWholeInterval = mmStr === "00" && !Number.isNaN(hh) && hh % hourInterval === 0;
+        if (isWholeInterval) {
+          const pct = ((idx + 0.5) / count) * 100;
+          const leftEdge = pct - tickWidthPct / 2;
+          const rightEdge = pct + tickWidthPct / 2;
+          if (leftEdge >= lastTickRightPct + minTickGapPct && rightEdge <= 98.5) {
+            xTicksHtml.push(
+              `<span class="xaxis-tick ${bar.t === "00:00" ? "tick-midnight" : ""}" style="left:${pct.toFixed(2)}%">${escapeHtml(bar.t)}</span>`
+            );
+            lastTickRightPct = rightEdge;
+          }
+        }
       }
     });
 
     const firstBar = decoded[0];
     const lastBar = decoded[decoded.length - 1];
     const endDisplay = lastBar.endStr === "00:00" ? "24:00" : lastBar.endStr;
+    if (count >= 2 && endDisplay && 100 - tickWidthPct >= lastTickRightPct + minTickGapPct) {
+      xTicksHtml.push(
+        `<span class="xaxis-tick tick-end" style="left:100%">${escapeHtml(endDisplay)}</span>`
+      );
+    }
     const spanText = `Nu ${firstBar.t} → ${lastBar.day} ${endDisplay}`;
 
     const nowBar = decoded.find((b) => b.isNow) || firstBar;
