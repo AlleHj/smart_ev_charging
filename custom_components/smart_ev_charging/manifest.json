@@ -3,7 +3,9 @@
   "name": "Avancerad Elbilsladdning",
   "after_dependencies": [
     "easee",
-    "elpris_kvart"
+    "elpris_kvart",
+    "frontend",
+    "http"
   ],
   "codeowners": [
     "@AlleHj"

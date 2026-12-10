@@ -221,3 +221,7 @@ DEFAULT_MIN_SOLAR_CURRENT_A: Final[float] = 6.0
 MIN_SOLAR_CURRENT_A: Final[float] = 1.0
 MAX_SOLAR_CURRENT_A: Final[float] = 16.0
 STEP_SOLAR_CURRENT_A: Final[float] = 1.0
+
+# Inbyggt Lovelace-kort (frontend)
+FRONTEND_CARD_FILENAME: Final[str] = "smart-ev-charging-card.js"
+FRONTEND_CARD_URL: Final[str] = f"/{DOMAIN}_static/{FRONTEND_CARD_FILENAME}"

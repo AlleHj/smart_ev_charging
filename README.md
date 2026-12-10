@@ -140,6 +140,53 @@ Vid varje händelse utvärderar `SmartEVChargingCoordinator` tillstånden i denn
 
 ---
 
+## Dashboard-kort (Inbyggt Custom Card + Lovelace YAML)
+
+Integrationen levereras med ett **inbyggt, skräddarsytt Lovelace Custom Card** (`custom:smart-ev-charging-card`) som registreras automatiskt i Home Assistant vid uppstart – du behöver **inte** installera några extra kort via HACS eller lägga till resurs-URL:er manuellt!
+
+* **Automatisk entitetsupptäckt:** Kortet hittar själv alla dina `smart_ev_charging`-entiteter (även om du döpt om dem).
+* **Visa/göm knappar och sektioner via kod (`show_*`):** Varje knapp, sifferruta och inställningsrad kan slås på eller av med `true` / `false` direkt i kortets YAML-kod.
+* **Smart auto-döljning (`auto_hide: true`):** Döljer automatiskt solknappar när solenergi är avstängt i integrationens inställningar, samt *Färdig senast* och *Utvalda kvartar* när *Billigaste kvartar* är AV.
+
+Lägg till ett **Manuellt kort** på din dashboard och klistra in:
+
+```yaml
+type: custom:smart-ev-charging-card
+title: Avancerad Elbilsladdning
+auto_hide: true
+compact: false
+price_step: 0.10
+
+# Visa / göm informationspaneler (true / false)
+show_header: true
+show_soc: true
+show_status_banner: true
+show_metrics: true
+show_price: true
+show_cost: true
+show_duration: true
+show_last_cost: true
+show_selected_quarters: true
+
+# Visa / göm styrknappar (true / false)
+show_controls: true
+show_smart_button: true
+show_boost_button: true
+show_optimize_button: true
+show_solar_button: true
+
+# Visa / göm reglage i kortet (true / false)
+show_settings: true
+show_max_price: true
+show_max_duration: true
+show_ready_by: true
+show_solar_settings: true
+```
+
+> Vill du hellre använda en ren Lovelace YAML-mall byggd på 100 % av Home Assistants standardkort (`vertical-stack`, `markdown`, `tile`, `conditional`) finns båda varianterna färdiga att kopiera i [`docs/DASHBOARD_CARD.yaml`](docs/DASHBOARD_CARD.yaml).
+
+---
+
 ## Exempel på automation i YAML
 
 Skicka en pushnotis till mobilen när vald `Max laddtid` har uppnåtts under natten:

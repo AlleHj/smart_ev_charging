@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON
@@ -42,6 +43,8 @@ from custom_components.smart_ev_charging.const import (
     ENTITY_ID_SUFFIX_SMART_ENABLE_SWITCH,
     ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER,
     ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR,
+    FRONTEND_CARD_URL,
+    INTEGRATION_VERSION,
 )
 from tests.conftest import MockConfigEntry
 
@@ -345,3 +348,47 @@ async def test_restore_state_across_restart_while_connected(
     assert float(restored_last_cost_state.state) == 32.40
     assert restored_last_cost_state.attributes["energy_kwh"] == 24.0
     assert restored_last_cost_state.attributes["charged_duration"] == "2 h 15 min"
+
+
+async def test_frontend_custom_card_registration_is_idempotent_and_preserves_clean_hass_data(
+    hass: HomeAssistant,
+    elpris_kvart_setup: str,
+) -> None:
+    """Verifierar AC-22: Lovelace-kortet registreras automatiskt en enda gång utan att röra hass.data[DOMAIN]."""
+    hass.states.async_set("sensor.easee_status", "disconnected")
+    hass.states.async_set("switch.easee_enabled", "on")
+
+    mock_http = MagicMock()
+    mock_http.async_register_static_paths = AsyncMock()
+    hass.http = mock_http
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_CHARGER_DEVICE: "easee_dev_card",
+            CONF_STATUS_SENSOR: "sensor.easee_status",
+            CONF_CHARGER_ENABLED_SWITCH_ID: "switch.easee_enabled",
+            CONF_PRICE_SENSOR: elpris_kvart_setup,
+        },
+        entry_id="entry_card_reg",
+    )
+    entry.add_to_hass(hass)
+
+    with patch("custom_components.smart_ev_charging.add_extra_js_url") as mock_add_js:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        assert DOMAIN not in hass.data
+        assert mock_http.async_register_static_paths.await_count == 1
+        static_cfgs = mock_http.async_register_static_paths.await_args[0][0]
+        assert len(static_cfgs) == 1
+        assert static_cfgs[0].url_path == FRONTEND_CARD_URL
+        mock_add_js.assert_called_once_with(
+            hass, f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}"
+        )
+
+        # Vid omladdning av integrationen får varken rutten eller JS-modulen dubbelregistreras
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert mock_http.async_register_static_paths.await_count == 1
+        assert mock_add_js.call_count == 1

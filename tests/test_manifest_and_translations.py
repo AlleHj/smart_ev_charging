@@ -29,7 +29,12 @@ def test_manifest_and_hacs_metadata() -> None:
     assert manifest["version"] == "1.0.0"
     assert manifest["integration_type"] == "service"
     assert manifest["iot_class"] == "local_push"
-    assert manifest["after_dependencies"] == ["easee", "elpris_kvart"]
+    assert manifest["after_dependencies"] == [
+        "easee",
+        "elpris_kvart",
+        "frontend",
+        "http",
+    ]
     assert "dependencies" not in manifest
     assert "categories" not in manifest
 
@@ -40,11 +45,34 @@ def test_manifest_and_hacs_metadata() -> None:
 
 
 def test_non_production_files_removed_from_component() -> None:
-    """Verifierar AC-1: inga .docx, HELP.md, .gitignore eller tests/ ligger i komponentmappen."""
+    """Verifierar AC-1 och AC-22: inga skräpfiler i komponenten, och inbyggt Lovelace-kort + YAML-mall finns."""
     assert not list(COMPONENT_DIR.glob("*.docx"))
     assert not (COMPONENT_DIR / "HELP.md").exists()
     assert not (COMPONENT_DIR / ".gitignore").exists()
     assert not (COMPONENT_DIR / "tests").exists()
+
+    card_js_path = COMPONENT_DIR / "frontend" / "smart-ev-charging-card.js"
+    assert card_js_path.is_file()
+    js_source = card_js_path.read_text(encoding="utf-8")
+    assert 'customElements.define("smart-ev-charging-card"' in js_source
+    for flag in (
+        "auto_hide",
+        "show_smart_button",
+        "show_boost_button",
+        "show_optimize_button",
+        "show_solar_button",
+        "show_cost",
+        "show_last_cost",
+        "show_selected_quarters",
+        "show_ready_by",
+    ):
+        assert flag in js_source
+
+    yaml_template_path = PROJECT_ROOT / "docs" / "DASHBOARD_CARD.yaml"
+    assert yaml_template_path.is_file()
+    yaml_source = yaml_template_path.read_text(encoding="utf-8")
+    assert "custom:smart-ev-charging-card" in yaml_source
+    assert "vertical-stack" in yaml_source
 
 
 def test_translations_are_complete_and_synchronized() -> None:

@@ -1,11 +1,15 @@
-# Version: 2026-12-10 - Moderniserad livscykel med SmartEVChargingConfigEntry (runtime_data), Elpris Kvart-kontroll och rätt uppstartsordning
+# Version: 2026-12-10 - Moderniserad livscykel med runtime_data, Elpris Kvart-kontroll och automatisk registrering av Lovelace-kort
 """Initiering och livscykelhantering för Avancerad Elbilsladdning (smart_ev_charging)."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
+from weakref import WeakSet
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
@@ -23,12 +27,16 @@ from .const import (
     ENTITY_ID_SUFFIX_ENABLE_SOLAR_CHARGING_SWITCH,
     ENTITY_ID_SUFFIX_MIN_SOLAR_CHARGE_CURRENT_A_NUMBER,
     ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER,
+    FRONTEND_CARD_FILENAME,
+    FRONTEND_CARD_URL,
+    INTEGRATION_VERSION,
     MIN_SCAN_INTERVAL_SECONDS,
 )
 from .coordinator import SmartEVChargingCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 _COMPONENT_LOGGER = logging.getLogger(f"custom_components.{DOMAIN}")
+_REGISTERED_FRONTEND_HASS: WeakSet[HomeAssistant] = WeakSet()
 
 PLATFORMS: list[Platform] = [
     Platform.SWITCH,
@@ -89,6 +97,54 @@ def _cleanup_disabled_solar_entities(
             ent_reg.async_remove(entity_id)
 
 
+async def _async_register_frontend_card(hass: HomeAssistant) -> None:
+    """Registrerar det inbyggda Lovelace-kortet som statisk resurs och JS-modul i Home Assistant.
+
+    Använder WeakSet istället för hass.data[DOMAIN] så att registreringen är idempotent över
+    omladdningar utan att lagra otypad data i hass.data.
+
+    Args:
+        hass: Home Assistant-instansen.
+    """
+    if hass in _REGISTERED_FRONTEND_HASS:
+        return
+
+    card_path = Path(__file__).parent / "frontend" / FRONTEND_CARD_FILENAME
+    if not card_path.is_file():
+        _COMPONENT_LOGGER.warning(
+            "Kunde inte hitta inbyggt Lovelace-kort på %s.",
+            card_path,
+        )
+        return
+
+    http = getattr(hass, "http", None)
+    if http is None:
+        return
+
+    await http.async_register_static_paths(
+        [
+            StaticPathConfig(
+                url_path=FRONTEND_CARD_URL,
+                path=str(card_path),
+                cache_headers=False,
+            )
+        ]
+    )
+    try:
+        add_extra_js_url(hass, f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}")
+    except KeyError:
+        _COMPONENT_LOGGER.debug(
+            "Frontend UrlManager var inte initierad vid registrering av %s.",
+            FRONTEND_CARD_URL,
+        )
+
+    _REGISTERED_FRONTEND_HASS.add(hass)
+    _COMPONENT_LOGGER.debug(
+        "Registrerade Lovelace-kortet custom:smart-ev-charging-card på %s.",
+        FRONTEND_CARD_URL,
+    )
+
+
 async def async_options_update_listener(
     hass: HomeAssistant, entry: SmartEVChargingConfigEntry
 ) -> None:
@@ -133,6 +189,8 @@ async def async_setup_entry(
 
     if not bool(merged_config.get(CONF_ENABLE_SOLAR_ENTITIES, False)):
         _cleanup_disabled_solar_entities(hass, entry)
+
+    await _async_register_frontend_card(hass)
 
     coordinator = SmartEVChargingCoordinator(hass, entry, scan_interval_seconds)
     entry.runtime_data = SmartEVChargingRuntimeData(coordinator=coordinator)
