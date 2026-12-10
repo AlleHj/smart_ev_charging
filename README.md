@@ -187,7 +187,7 @@ show_ready_by: true
 show_solar_settings: true
 ```
 
-> Vill du hellre använda en ren Lovelace YAML-mall byggd på 100 % av Home Assistants standardkort (`vertical-stack`, `markdown`, `tile`, `conditional`) finns båda varianterna färdiga att kopiera i [`docs/DASHBOARD_CARD.yaml`](docs/DASHBOARD_CARD.yaml).
+> Vill du hellre använda en ren Lovelace YAML-mall byggd på 100 % av Home Assistants standardkort (`vertical-stack`, `markdown`, `tile`, `conditional`) ligger båda varianterna färdiga att kopiera i [`custom_components/smart_ev_charging/frontend/dashboard_card.yaml`](custom_components/smart_ev_charging/frontend/dashboard_card.yaml).
 
 ---
 
