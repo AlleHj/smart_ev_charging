@@ -1,0 +1,167 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configure Advanced EV Charging",
+        "description": "Select your Easee charger, the required Elpris Kvart price sensor, and optional sensors/schedules. Every field has an explanation underneath. Fields marked with * are required. See [documentation]({help_url}) for details.",
+        "data": {
+          "charger_device_id": "Easee Charger Device *",
+          "status_sensor_id": "Charger Status Sensor *",
+          "charger_enabled_switch_id": "Charger Main Enable Switch *",
+          "price_sensor_id": "Electricity Price Sensor (Elpris Kvart) *",
+          "time_schedule_entity_id": "Time Schedule for Smart Charging",
+          "ev_soc_sensor_id": "Vehicle Battery Level Sensor (SoC %)",
+          "target_soc_limit": "Target Upper SoC Limit (%)",
+          "charger_power_energy_sensor_id": "Charger Power or Energy Sensor (W/kW/kWh)",
+          "cost_price_sensor_id": "Price Sensor for Cost Calculation (optional)",
+          "charger_max_current_limit_sensor_id": "Charger Max Current Limit Sensor (A)",
+          "charger_dynamic_current_sensor_id": "Charger Dynamic Current Limit Sensor (A)",
+          "enable_solar_entities": "Enable solar charging (create solar entities)",
+          "solar_production_sensor_id": "Solar Production Power Sensor (W/kW)",
+          "house_power_sensor_id": "House Power Consumption Sensor (W/kW)",
+          "solar_schedule_entity_id": "Time Schedule for Solar Charging",
+          "scan_interval_seconds": "Update Interval (seconds)",
+          "debug_logging_enabled": "Enable debug logging"
+        },
+        "data_description": {
+          "charger_device_id": "Select the Easee charger device from the Easee EV Charger integration (not an Easee Equalizer). Commands for pause, resume, and dynamic current are sent to this device.",
+          "status_sensor_id": "Select the charger's main status sensor (usually 'sensor.easee_status', reporting states like disconnected, awaiting_start, charging, and completed).",
+          "charger_enabled_switch_id": "Select the Easee activation switch (usually 'switch.easee_is_enabled'). Acts as a hard safety kill-switch: when OFF, no commands are sent to the charger.",
+          "price_sensor_id": "Select a quarterly updated price sensor from Elpris Kvart — recommended is 'Spotpris + påslag inkl. moms' (or 'Spotpris inkl. moms' for pure spot price incl. VAT). Both öre/kWh and SEK/kWh work and are automatically converted to SEK/kWh against your Max electricity price. Do NOT pick the static surcharge or daily average sensor.",
+          "time_schedule_entity_id": "Optional. Select a weekly schedule (schedule.*) if Smart charging may only run during specific hours. Leave empty to allow Smart charging 24/7 whenever price is at or below Max electricity price.",
+          "ev_soc_sensor_id": "Optional. Vehicle battery percentage sensor (e.g. EV9 Battery Level). If this sensor temporarily becomes 'Unavailable', Smart charging is still allowed as normal and noted in the status sensor.",
+          "target_soc_limit": "Optional (0–100 %, e.g. 80). Automatically pauses charging when the vehicle SoC sensor is available and reaches this percentage. Leave empty if relying solely on the car's internal limit or Max charging duration.",
+          "charger_power_energy_sensor_id": "Optional (required for cost tracking). Select Easee's charging power sensor (e.g. 'sensor.easee_power' in kW/W — recommended for continuous real-time cost updates) or cumulative energy sensor (e.g. 'sensor.easee_lifetime_energy' in kWh).",
+          "cost_price_sensor_id": "Optional. Select a dedicated electricity price sensor (in SEK/kWh or öre/kWh, e.g. a total price sensor including grid fee, energy tax, and VAT) used specifically to calculate charging cost. If left empty, the Elpris Kvart sensor selected above is used.",
+          "charger_max_current_limit_sensor_id": "Optional. Sensor reporting the charger's hardware max current in Amperes (e.g. 'sensor.easee_max_charger_limit', disabled by default under Diagnostics in Easee). If left empty, fuse rating from the status sensor or 16 A is used.",
+          "charger_dynamic_current_sensor_id": "Optional. Easee's diagnostic sensor 'sensor.easee_dynamic_charger_limit' (can be enabled under Diagnostics on the Easee device) so the integration can read the active dynamic current limit.",
+          "enable_solar_entities": "Turn ON to create and display the solar charging switch and number entities on your dashboard. When OFF, no solar entities are created or shown — even if you fill in and save the solar fields below.",
+          "solar_production_sensor_id": "Optional. Power sensor measuring current solar panel production in W or kW. Can remain filled in and saved even while solar entities are disabled above.",
+          "house_power_sensor_id": "Optional. Power sensor measuring current house power consumption in W or kW, used to calculate net solar surplus (solar production minus house load minus buffer).",
+          "solar_schedule_entity_id": "Optional. Weekly schedule (schedule.*) restricting when solar surplus charging is allowed. Leave empty to allow solar charging during all daylight hours.",
+          "scan_interval_seconds": "Background safety interval for the duration counter and periodic checks (10–3600 s, default 30 s). All price changes, button presses, and Easee status updates are additionally handled instantly in real time.",
+          "debug_logging_enabled": "Enables verbose diagnostic logs under 'custom_components.smart_ev_charging' in the Home Assistant system log. Normally keep OFF."
+        }
+      }
+    },
+    "error": {
+      "invalid_target_soc": "Invalid SoC limit. Enter a value between 0 and 100.",
+      "invalid_scan_interval": "Invalid update interval. Enter a value between 10 and 3600.",
+      "invalid_price_sensor": "The selected price sensor must belong to the Elpris Kvart integration.",
+      "invalid_price_sensor_type": "You selected a static surcharge or daily average sensor. Please select a quarterly updated spot or total price sensor from Elpris Kvart (e.g. 'Spotpris + påslag inkl. moms').",
+      "required_field": "This field is required."
+    },
+    "abort": {
+      "already_configured": "An instance of Advanced EV Charging is already configured.",
+      "elpris_kvart_not_installed": "The Elpris Kvart (elpris_kvart) integration must be installed and configured in Home Assistant before setting up Advanced EV Charging."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Advanced EV Charging Options",
+        "description": "Adjust integration settings anytime. You can keep solar fields filled in and toggle 'Enable solar charging' ON or OFF whenever you want to show or hide the solar entities. See [documentation]({help_url}) for details.",
+        "data": {
+          "charger_device_id": "Easee Charger Device",
+          "status_sensor_id": "Charger Status Sensor",
+          "charger_enabled_switch_id": "Charger Main Enable Switch",
+          "price_sensor_id": "Electricity Price Sensor (Elpris Kvart)",
+          "time_schedule_entity_id": "Time Schedule for Smart Charging",
+          "ev_soc_sensor_id": "Vehicle Battery Level Sensor (SoC %)",
+          "target_soc_limit": "Target Upper SoC Limit (%)",
+          "charger_power_energy_sensor_id": "Charger Power or Energy Sensor (W/kW/kWh)",
+          "cost_price_sensor_id": "Price Sensor for Cost Calculation (optional)",
+          "charger_max_current_limit_sensor_id": "Charger Max Current Limit Sensor (A)",
+          "charger_dynamic_current_sensor_id": "Charger Dynamic Current Limit Sensor (A)",
+          "enable_solar_entities": "Enable solar charging (create solar entities)",
+          "solar_production_sensor_id": "Solar Production Power Sensor (W/kW)",
+          "house_power_sensor_id": "House Power Consumption Sensor (W/kW)",
+          "solar_schedule_entity_id": "Time Schedule for Solar Charging",
+          "scan_interval_seconds": "Update Interval (seconds)",
+          "debug_logging_enabled": "Enable debug logging"
+        },
+        "data_description": {
+          "charger_device_id": "Select the Easee charger device from the Easee EV Charger integration (not an Easee Equalizer). Commands for pause, resume, and dynamic current are sent to this device.",
+          "status_sensor_id": "Select the charger's main status sensor (usually 'sensor.easee_status', reporting states like disconnected, awaiting_start, charging, and completed).",
+          "charger_enabled_switch_id": "Select the Easee activation switch (usually 'switch.easee_is_enabled'). Acts as a hard safety kill-switch: when OFF, no commands are sent to the charger.",
+          "price_sensor_id": "Select a quarterly updated price sensor from Elpris Kvart — recommended is 'Spotpris + påslag inkl. moms' (or 'Spotpris inkl. moms' for pure spot price incl. VAT). Both öre/kWh and SEK/kWh work and are automatically converted to SEK/kWh against your Max electricity price. Do NOT pick the static surcharge or daily average sensor.",
+          "time_schedule_entity_id": "Optional. Select a weekly schedule (schedule.*) if Smart charging may only run during specific hours. Leave empty to allow Smart charging 24/7 whenever price is at or below Max electricity price.",
+          "ev_soc_sensor_id": "Optional. Vehicle battery percentage sensor (e.g. EV9 Battery Level). If this sensor temporarily becomes 'Unavailable', Smart charging is still allowed as normal and noted in the status sensor.",
+          "target_soc_limit": "Optional (0–100 %, e.g. 80). Automatically pauses charging when the vehicle SoC sensor is available and reaches this percentage. Leave empty if relying solely on the car's internal limit or Max charging duration.",
+          "charger_power_energy_sensor_id": "Optional (required for cost tracking). Select Easee's charging power sensor (e.g. 'sensor.easee_power' in kW/W — recommended for continuous real-time cost updates) or cumulative energy sensor (e.g. 'sensor.easee_lifetime_energy' in kWh).",
+          "cost_price_sensor_id": "Optional. Select a dedicated electricity price sensor (in SEK/kWh or öre/kWh, e.g. a total price sensor including grid fee, energy tax, and VAT) used specifically to calculate charging cost. If left empty, the Elpris Kvart sensor selected above is used.",
+          "charger_max_current_limit_sensor_id": "Optional. Sensor reporting the charger's hardware max current in Amperes (e.g. 'sensor.easee_max_charger_limit', disabled by default under Diagnostics in Easee). If left empty, fuse rating from the status sensor or 16 A is used.",
+          "charger_dynamic_current_sensor_id": "Optional. Easee's diagnostic sensor 'sensor.easee_dynamic_charger_limit' (can be enabled under Diagnostics on the Easee device) so the integration can read the active dynamic current limit.",
+          "enable_solar_entities": "Turn ON to create and display the solar charging switch and number entities on your dashboard. When OFF, solar entities are removed/hidden — while all filled-in solar fields below remain saved.",
+          "solar_production_sensor_id": "Optional. Power sensor measuring current solar panel production in W or kW. Can remain filled in and saved even while solar entities are disabled above.",
+          "house_power_sensor_id": "Optional. Power sensor measuring current house power consumption in W or kW, used to calculate net solar surplus (solar production minus house load minus buffer).",
+          "solar_schedule_entity_id": "Optional. Weekly schedule (schedule.*) restricting when solar surplus charging is allowed. Leave empty to allow solar charging during all daylight hours.",
+          "scan_interval_seconds": "Background safety interval for the duration counter and periodic checks (10–3600 s, default 30 s). All price changes, button presses, and Easee status updates are additionally handled instantly in real time.",
+          "debug_logging_enabled": "Enables verbose diagnostic logs under 'custom_components.smart_ev_charging' in the Home Assistant system log. Normally keep OFF."
+        }
+      }
+    },
+    "error": {
+      "invalid_target_soc": "Invalid SoC limit. Enter a value between 0 and 100.",
+      "invalid_scan_interval": "Invalid update interval. Enter a value between 10 and 3600.",
+      "invalid_price_sensor": "The selected price sensor must belong to the Elpris Kvart integration.",
+      "invalid_price_sensor_type": "You selected a static surcharge or daily average sensor. Please select a quarterly updated spot or total price sensor from Elpris Kvart (e.g. 'Spotpris + påslag inkl. moms').",
+      "required_field": "This field is required."
+    }
+  },
+  "entity": {
+    "switch": {
+      "smart_charging_enabled": {
+        "name": "Enable Smart charging"
+      },
+      "boost_charge_now": {
+        "name": "Charge now (Boost)"
+      },
+      "optimize_cheapest_quarters": {
+        "name": "Optimize cheapest quarters"
+      },
+      "solar_surplus_charging_enabled": {
+        "name": "Enable solar charging"
+      }
+    },
+    "number": {
+      "max_charging_price": {
+        "name": "Max electricity price"
+      },
+      "solar_charging_buffer": {
+        "name": "Solar power buffer"
+      },
+      "min_solar_charging_current": {
+        "name": "Min solar charging current"
+      }
+    },
+    "select": {
+      "max_charge_duration": {
+        "name": "Max charging duration"
+      },
+      "ready_by_time": {
+        "name": "Ready by"
+      }
+    },
+    "sensor": {
+      "active_control_mode": {
+        "name": "Active control mode"
+      },
+      "charging_status_reason": {
+        "name": "Charging decision"
+      },
+      "planned_charging_start": {
+        "name": "Planned charging start"
+      },
+      "charged_duration": {
+        "name": "Charged time"
+      },
+      "session_charging_cost": {
+        "name": "Charging cost"
+      },
+      "last_session_charging_cost": {
+        "name": "Last charging cost"
+      }
+    }
+  }
+}

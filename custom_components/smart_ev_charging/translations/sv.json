@@ -1,64 +1,167 @@
 {
-  "title": "Avancerad Elbilsladdning",
   "config": {
     "step": {
       "user": {
         "title": "Konfigurera Avancerad Elbilsladdning",
-        "description": "Ange nödvändiga entiteter och inställningar. Fält markerade med * är obligatoriska. Se [hjälpdokumentationen]({help_url}) för detaljer om varje fält.",
+        "description": "Välj din Easee-laddbox, din elprissensor från Elpris Kvart samt valfria sensorer och tidsscheman. Under varje fält finns en förklaring av vad som ska väljas. Fält markerade med * är obligatoriska. Se [dokumentationen]({help_url}) för mer info.",
         "data": {
           "charger_device_id": "Easee Laddarenhet *",
           "status_sensor_id": "Statussensor för Laddaren *",
           "charger_enabled_switch_id": "Huvudströmbrytare för Laddboxen *",
-          "price_sensor_id": "Elprissensor (Spotpris) *",
-          "time_schedule_entity_id": "Tidsschema för Pris/Tid-laddning",
-          "house_power_sensor_id": "Effektsensor för Huset (W/kW)",
-          "solar_production_sensor_id": "Effektsensor för Solproduktion (W/kW)",
-          "solar_schedule_entity_id": "Tidsschema för Solenergiladdning",
+          "price_sensor_id": "Elprissensor (Elpris Kvart) *",
+          "time_schedule_entity_id": "Tidsschema för Smart laddning",
+          "ev_soc_sensor_id": "Sensor för Bilens Batterinivå (SoC %)",
+          "target_soc_limit": "Övre SoC-gräns för Laddning (%)",
+          "charger_power_energy_sensor_id": "Sensor för Laddboxens Laddeffekt eller Energi (W/kW/kWh)",
+          "cost_price_sensor_id": "Prissensor för Kostnadsberäkning (valfri)",
           "charger_max_current_limit_sensor_id": "Sensor för Laddboxens Max Strömgräns (A)",
           "charger_dynamic_current_sensor_id": "Sensor för Laddboxens Dynamiska Strömgräns (A)",
-          "ev_soc_sensor_id": "Sensor för Bilens Laddningsnivå (SoC %)",
-          "target_soc_limit": "Övre SoC-gräns för Laddning (%)",
+          "enable_solar_entities": "Aktivera solenergiladdning (skapa sol-entiteter)",
+          "solar_production_sensor_id": "Effektsensor för Solproduktion (W/kW)",
+          "house_power_sensor_id": "Effektsensor för Huset (W/kW)",
+          "solar_schedule_entity_id": "Tidsschema för Solenergiladdning",
           "scan_interval_seconds": "Uppdateringsintervall (sekunder)",
           "debug_logging_enabled": "Aktivera debug-loggning"
+        },
+        "data_description": {
+          "charger_device_id": "Välj själva laddboxenheten från integrationen Easee EV Charger (inte en eventuell Easee Equalizer). Hit skickas paus-, återupptagnings- och strömkommandon.",
+          "status_sensor_id": "Välj Easee-laddboxens huvudstatussensor (brukar heta 'sensor.easee_status' och visar status som disconnected, awaiting_start, charging och completed).",
+          "charger_enabled_switch_id": "Välj Easee-switchen som aktiverar laddboxen (brukar heta 'switch.easee_is_enabled'). Fungerar som hård säkerhetsspärr: är den AV skickar integrationen inga kommandon alls.",
+          "price_sensor_id": "Välj en kvartsuppdaterad prissensor från Elpris Kvart – rekommenderat är 'Spotpris + påslag inkl. moms' (eller 'Spotpris inkl. moms' om du vill styra mot rent spotpris inkl. moms). Både öre/kWh och SEK/kWh fungerar; priset räknas automatiskt om till SEK/kWh mot ditt Max elpris. Välj INTE påslags- eller dygnssnittssensorn.",
+          "time_schedule_entity_id": "Valfritt. Välj ett veckoschema (schedule.*) om Smart laddning bara får köra vissa tider på dygnet. Lämnas fältet tomt tillåts Smart laddning dygnet runt så fort elpriset är lägre än eller lika med Max elpris.",
+          "ev_soc_sensor_id": "Valfritt. Bilens batterisensor i procent (t.ex. EV9 Batterinivå). Om sensorn tillfälligt går i viloläge och blir 'Otillgänglig' tillåts Smart laddning ändå som vanligt och detta markeras tydligt i statussensorn.",
+          "target_soc_limit": "Valfritt (0–100 %, t.ex. 80). Pausar laddningen automatiskt när bilens batterisensor är tillgänglig och når denna nivå. Lämna tomt om du enbart styr laddgränsen i bilen eller via Max laddtid.",
+          "charger_power_energy_sensor_id": "Valfritt (krävs för kostnadsberäkning). Välj Easees laddeffektsensor (t.ex. 'sensor.easee_power' i kW/W – rekommenderas för kontinuerlig realtidsuppdatering) eller energisensor (t.ex. 'sensor.easee_lifetime_energy' i kWh) för att räkna ut exakt elkostnad under laddningen.",
+          "cost_price_sensor_id": "Valfritt. Välj en särskild elprissensor (i SEK/kWh eller öre/kWh, t.ex. en egen totalprissensor inklusive elnätsavgift, energiskatt och moms) som används för kostnadsberäkningen. Lämnas fältet tomt används din valda Elpris Kvart-sensor ovan.",
+          "charger_max_current_limit_sensor_id": "Valfritt. Sensor som anger laddboxens fasta maxström i Ampere (t.ex. 'sensor.easee_max_charger_limit', inaktiverad som standard under Diagnostik i Easee). Lämnas fältet tomt läses säkringsgränsen från statussensorn eller standardvärdet 16 A.",
+          "charger_dynamic_current_sensor_id": "Valfritt. Easees diagnostiska sensor 'sensor.easee_dynamic_charger_limit' (kan aktiveras under Diagnostik på Easee-enheten) så att integrationen direkt ser vilken dynamisk strömgräns som ligger aktiv i Easee.",
+          "enable_solar_entities": "Slå PÅ om du vill skapa och visa switch- och nummerentiteterna för solenergiladdning på dashboarden. Är valet AV skapas inga sol-entiteter alls – även om du fyller i och sparar solfälten nedan.",
+          "solar_production_sensor_id": "Valfritt. Sensor som mäter solcellernas aktuella produktion i W eller kW. Kan lämnas ifylld och sparad även när sol-entiteterna är avstängda ovan.",
+          "house_power_sensor_id": "Valfritt. Sensor för husets aktuella elförbrukning i W eller kW. Används vid solenergiladdning för att räkna ut verkligt solöverskott (solproduktion minus husförbrukning minus buffert).",
+          "solar_schedule_entity_id": "Valfritt. Veckoschema (schedule.*) som begränsar vilka tider solenergiladdning får vara aktiv. Lämna tomt om solenergiladdning får köra under alla soltimmar.",
+          "scan_interval_seconds": "Säkerhetsintervall för tidräknare och bakgrundskontroll (10–3600 s, standard 30 s). Alla prisskiften, knapptryck och statusändringar från Easee hanteras dessutom omedelbart i realtid.",
+          "debug_logging_enabled": "Slår på detaljerade felsökningsutskrifter i Home Assistants systemlogg under 'custom_components.smart_ev_charging'. Låt normalt vara AV."
         }
       }
     },
     "error": {
       "invalid_target_soc": "Ogiltig SoC-gräns. Ange ett värde mellan 0 och 100.",
       "invalid_scan_interval": "Ogiltigt uppdateringsintervall. Ange ett värde mellan 10 och 3600.",
+      "invalid_price_sensor": "Vald elprissensor måste tillhöra integrationen Elpris Kvart.",
+      "invalid_price_sensor_type": "Du valde en fast påslags- eller dygnssnittssensor. Välj en kvartsuppdaterad spotpris- eller totalprissensor från Elpris Kvart (t.ex. 'Spotpris + påslag inkl. moms').",
       "required_field": "Detta fält är obligatoriskt."
     },
     "abort": {
-      "already_configured": "En instans av Avancerad Elbilsladdning är redan konfigurerad."
+      "already_configured": "En instans av Avancerad Elbilsladdning är redan konfigurerad.",
+      "elpris_kvart_not_installed": "Integrationen 'Elpris Kvart' (elpris_kvart) måste vara installerad och konfigurerad i Home Assistant innan Avancerad Elbilsladdning kan läggas till."
     }
   },
   "options": {
     "step": {
       "init": {
         "title": "Alternativ för Avancerad Elbilsladdning",
-        "description": "Justera inställningar för integrationen. Se [hjälpdokumentationen]({help_url}) för detaljer.",
+        "description": "Justera inställningar när som helst. Du kan ha alla solenergifält ifyllda och när du vill slå PÅ eller AV 'Aktivera solenergiladdning' för att visa eller dölja sol-entiteterna. Se [dokumentationen]({help_url}) för mer info.",
         "data": {
           "charger_device_id": "Easee Laddarenhet",
           "status_sensor_id": "Statussensor för Laddaren",
           "charger_enabled_switch_id": "Huvudströmbrytare för Laddboxen",
-          "price_sensor_id": "Elprissensor (Spotpris)",
-          "time_schedule_entity_id": "Tidsschema för Pris/Tid-laddning",
-          "house_power_sensor_id": "Effektsensor för Huset (W/kW)",
-          "solar_production_sensor_id": "Effektsensor för Solproduktion (W/kW)",
-          "solar_schedule_entity_id": "Tidsschema för Solenergiladdning",
+          "price_sensor_id": "Elprissensor (Elpris Kvart)",
+          "time_schedule_entity_id": "Tidsschema för Smart laddning",
+          "ev_soc_sensor_id": "Sensor för Bilens Batterinivå (SoC %)",
+          "target_soc_limit": "Övre SoC-gräns för Laddning (%)",
+          "charger_power_energy_sensor_id": "Sensor för Laddboxens Laddeffekt eller Energi (W/kW/kWh)",
+          "cost_price_sensor_id": "Prissensor för Kostnadsberäkning (valfri)",
           "charger_max_current_limit_sensor_id": "Sensor för Laddboxens Max Strömgräns (A)",
           "charger_dynamic_current_sensor_id": "Sensor för Laddboxens Dynamiska Strömgräns (A)",
-          "ev_soc_sensor_id": "Sensor för Bilens Laddningsnivå (SoC %)",
-          "target_soc_limit": "Övre SoC-gräns för Laddning (%)",
+          "enable_solar_entities": "Aktivera solenergiladdning (skapa sol-entiteter)",
+          "solar_production_sensor_id": "Effektsensor för Solproduktion (W/kW)",
+          "house_power_sensor_id": "Effektsensor för Huset (W/kW)",
+          "solar_schedule_entity_id": "Tidsschema för Solenergiladdning",
           "scan_interval_seconds": "Uppdateringsintervall (sekunder)",
           "debug_logging_enabled": "Aktivera debug-loggning"
+        },
+        "data_description": {
+          "charger_device_id": "Välj själva laddboxenheten från integrationen Easee EV Charger (inte en eventuell Easee Equalizer). Hit skickas paus-, återupptagnings- och strömkommandon.",
+          "status_sensor_id": "Välj Easee-laddboxens huvudstatussensor (brukar heta 'sensor.easee_status' och visar status som disconnected, awaiting_start, charging och completed).",
+          "charger_enabled_switch_id": "Välj Easee-switchen som aktiverar laddboxen (brukar heta 'switch.easee_is_enabled'). Fungerar som hård säkerhetsspärr: är den AV skickar integrationen inga kommandon alls.",
+          "price_sensor_id": "Välj en kvartsuppdaterad prissensor från Elpris Kvart – rekommenderat är 'Spotpris + påslag inkl. moms' (eller 'Spotpris inkl. moms' om du vill styra mot rent spotpris inkl. moms). Både öre/kWh och SEK/kWh fungerar; priset räknas automatiskt om till SEK/kWh mot ditt Max elpris. Välj INTE påslags- eller dygnssnittssensorn.",
+          "time_schedule_entity_id": "Valfritt. Välj ett veckoschema (schedule.*) om Smart laddning bara får köra vissa tider på dygnet. Lämnas fältet tomt tillåts Smart laddning dygnet runt så fort elpriset är lägre än eller lika med Max elpris.",
+          "ev_soc_sensor_id": "Valfritt. Bilens batterisensor i procent (t.ex. EV9 Batterinivå). Om sensorn tillfälligt går i viloläge och blir 'Otillgänglig' tillåts Smart laddning ändå som vanligt och detta markeras tydligt i statussensorn.",
+          "target_soc_limit": "Valfritt (0–100 %, t.ex. 80). Pausar laddningen automatiskt när bilens batterisensor är tillgänglig och når denna nivå. Lämna tomt om du enbart styr laddgränsen i bilen eller via Max laddtid.",
+          "charger_power_energy_sensor_id": "Valfritt (krävs för kostnadsberäkning). Välj Easees laddeffektsensor (t.ex. 'sensor.easee_power' i kW/W – rekommenderas för kontinuerlig realtidsuppdatering) eller energisensor (t.ex. 'sensor.easee_lifetime_energy' i kWh) för att räkna ut exakt elkostnad under laddningen.",
+          "cost_price_sensor_id": "Valfritt. Välj en särskild elprissensor (i SEK/kWh eller öre/kWh, t.ex. en egen totalprissensor inklusive elnätsavgift, energiskatt och moms) som används för kostnadsberäkningen. Lämnas fältet tomt används din valda Elpris Kvart-sensor ovan.",
+          "charger_max_current_limit_sensor_id": "Valfritt. Sensor som anger laddboxens fasta maxström i Ampere (t.ex. 'sensor.easee_max_charger_limit', inaktiverad som standard under Diagnostik i Easee). Lämnas fältet tomt läses säkringsgränsen från statussensorn eller standardvärdet 16 A.",
+          "charger_dynamic_current_sensor_id": "Valfritt. Easees diagnostiska sensor 'sensor.easee_dynamic_charger_limit' (kan aktiveras under Diagnostik på Easee-enheten) så att integrationen direkt ser vilken dynamisk strömgräns som ligger aktiv i Easee.",
+          "enable_solar_entities": "Slå PÅ om du vill skapa och visa entiteterna för solenergiladdning på dashboarden. Slår du AV detta tas sol-entiteterna bort/döljs direkt – medan dina ifyllda solfält nedan ligger kvar sparade.",
+          "solar_production_sensor_id": "Valfritt. Sensor som mäter solcellernas aktuella produktion i W eller kW. Kan lämnas ifylld och sparad även när sol-entiteterna är avstängda ovan.",
+          "house_power_sensor_id": "Valfritt. Sensor för husets aktuella elförbrukning i W eller kW. Används vid solenergiladdning för att räkna ut verkligt solöverskott (solproduktion minus husförbrukning minus buffert).",
+          "solar_schedule_entity_id": "Valfritt. Veckoschema (schedule.*) som begränsar vilka tider solenergiladdning får vara aktiv. Lämna tomt om solenergiladdning får köra under alla soltimmar.",
+          "scan_interval_seconds": "Säkerhetsintervall för tidräknare och bakgrundskontroll (10–3600 s, standard 30 s). Alla prisskiften, knapptryck och statusändringar från Easee hanteras dessutom omedelbart i realtid.",
+          "debug_logging_enabled": "Slår på detaljerade felsökningsutskrifter i Home Assistants systemlogg under 'custom_components.smart_ev_charging'. Låt normalt vara AV."
         }
       }
     },
     "error": {
       "invalid_target_soc": "Ogiltig SoC-gräns. Ange ett värde mellan 0 och 100.",
       "invalid_scan_interval": "Ogiltigt uppdateringsintervall. Ange ett värde mellan 10 och 3600.",
+      "invalid_price_sensor": "Vald elprissensor måste tillhöra integrationen Elpris Kvart.",
+      "invalid_price_sensor_type": "Du valde en fast påslags- eller dygnssnittssensor. Välj en kvartsuppdaterad spotpris- eller totalprissensor från Elpris Kvart (t.ex. 'Spotpris + påslag inkl. moms').",
       "required_field": "Detta fält är obligatoriskt."
+    }
+  },
+  "entity": {
+    "switch": {
+      "smart_charging_enabled": {
+        "name": "Aktivera Smart laddning"
+      },
+      "boost_charge_now": {
+        "name": "Ladda nu (Boost)"
+      },
+      "optimize_cheapest_quarters": {
+        "name": "Optimera billigaste kvartar"
+      },
+      "solar_surplus_charging_enabled": {
+        "name": "Aktivera solenergiladdning"
+      }
+    },
+    "number": {
+      "max_charging_price": {
+        "name": "Max elpris"
+      },
+      "solar_charging_buffer": {
+        "name": "Solenergibuffert"
+      },
+      "min_solar_charging_current": {
+        "name": "Minsta laddström solenergi"
+      }
+    },
+    "select": {
+      "max_charge_duration": {
+        "name": "Max laddtid"
+      },
+      "ready_by_time": {
+        "name": "Färdig senast"
+      }
+    },
+    "sensor": {
+      "active_control_mode": {
+        "name": "Aktivt styrningsläge"
+      },
+      "charging_status_reason": {
+        "name": "Laddningsbeslut"
+      },
+      "planned_charging_start": {
+        "name": "Planerad laddstart"
+      },
+      "charged_duration": {
+        "name": "Laddad tid"
+      },
+      "session_charging_cost": {
+        "name": "Laddningskostnad"
+      },
+      "last_session_charging_cost": {
+        "name": "Senaste laddningskostnad"
+      }
     }
   }
 }

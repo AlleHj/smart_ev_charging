@@ -1,0 +1,163 @@
+# ==============================================================================
+# Dashboard-kort för Avancerad Elbilsladdning (smart_ev_charging)
+# ==============================================================================
+# Här finns två färdiga alternativ att klistra in i Home Assistants kortredigerare
+# ("Lägg till kort" -> "Avancerad Elbilsladdning" eller "Manuell"):
+#
+#   ALTERNATIV 1 (Rekommenderat): Inbyggt Custom Card (custom:smart-ev-charging-card)
+#     - Laddas automatiskt av integrationen (inga extra HACS-kort behövs!).
+#     - Hittar alla dina smart_ev_charging-entiteter automatiskt.
+#     - Innehåller inbyggd kvartsprisgraf med pristakslinje, svenska Easee-statusar,
+#       klickbar SoC med målnivå, kostnadsspårning, valda kvartar och alla knappar.
+#     - Du kan visa och gömma varje knapp/sektion BÅDE via true/false i koden
+#       nedan OCH via den visuella redigeraren (pennan på kortet i Home Assistant).
+#
+#   ALTERNATIV 2: Färdig Lovelace YAML med 100 % inbyggda Home Assistant-kort
+#     - Använder enbart standardkort (vertical-stack, markdown, tile, conditional).
+# ==============================================================================
+
+
+# ------------------------------------------------------------------------------
+# ALTERNATIV 1: Inbyggt Custom Card (Rekommenderat)
+# ------------------------------------------------------------------------------
+type: custom:smart-ev-charging-card
+title: Avancerad Elbilsladdning
+compact: false
+price_step: 0.10
+
+# Smart auto-döljning (true = döljer automatiskt t.ex. "Aktivera solenergiladdning"
+# när sol-entiteter är avstängda i integrationens inställningar, samt "Färdig senast"
+# och "Utvalda kvartar" när "Billigaste kvartar" är AV. Sätt till false om du vill
+# styra 100 % manuellt med true/false nedan).
+auto_hide: true
+
+# --- Visa / göm informationspaneler & prisgraf (true / false) ---
+show_header: true               # Titel, aktivt läge, svensk laddstatus & live-effekt
+show_soc: true                  # Klickbar batterinivå (t.ex. 62 % -> 80 %) i sidhuvudet
+show_status_banner: true        # Huvudruta med Planerad laddstart & Laddningsbeslut
+show_price_chart: true          # Interaktiv kvartsprisgraf med pristakslinje & utvalda kvartar
+show_metrics: true              # Hela siffersektionen nedan
+show_price: true                # Ruta: Elpris nu & jämförelse mot pristak
+show_cost: true                 # Ruta: Pågående Laddningskostnad (kr, kWh, snittpris)
+show_duration: true             # Ruta: Laddad tid + progressbar mot Max laddtid
+show_last_cost: true            # Ruta: Senaste laddningskostnad (kr, kWh, laddtid)
+show_selected_quarters: true    # Tidslinje-brickor med utvalda billigaste kvartar
+
+# --- Visa / göm styrknappar (true / false) ---
+show_controls: true             # Hela knappraden
+show_smart_button: true         # Knapp: Aktivera Smart laddning (På/Av)
+show_boost_button: true         # Knapp: Ladda nu (Boost)
+show_optimize_button: true      # Knapp: Billigaste kvartar (På/Av)
+show_solar_button: true         # Knapp: Aktivera solenergiladdning (På/Av)
+show_schedule_button: true      # Knapp: Laddningstider schema (öppnar veckoschemat vid tryck!)
+show_main_switch_button: false  # Knapp: Huvudbrytare laddbox (visas ändå automatiskt som varning om AV!)
+
+# --- Visa / göm reglage & inställningar i kortet (true / false) ---
+show_settings: true             # Hela inställningsdelen längst ner
+show_max_price: true            # +/- reglage och inmatning för Max elpris (SEK/kWh)
+show_max_duration: true         # Rullgardinsmeny för Max laddtid (Ingen begr., 1–8 h)
+show_ready_by: true             # Rullgardinsmeny för Färdig senast (05:00–22:00)
+show_solar_settings: true       # Reglage för Solenergibuffert (W) & Minsta solström (A)
+
+
+# ==============================================================================
+# ALTERNATIV 2: Komplett kort med 100 % inbyggda Home Assistant-kort
+# (Kopiera enbart blocket nedanför om du vill använda Home Assistants standardkort.
+#  Byt ut "avancerad_elbilsladdning" om dina entity_id har ett annat prefix, och
+#  kommentera bort med # de block du vill dölja.)
+# ==============================================================================
+#
+# type: vertical-stack
+# cards:
+#   # 1. Status-, pris-, kostnads- och kvartsöversikt
+#   - type: markdown
+#     title: Avancerad Elbilsladdning
+#     content: >-
+#       {% set reason = 'sensor.avancerad_elbilsladdning_laddningsbeslut' %}
+#       {% set planned = 'sensor.avancerad_elbilsladdning_planerad_laddstart' %}
+#       {% set cost = 'sensor.avancerad_elbilsladdning_laddningskostnad' %}
+#       {% set last_cost = 'sensor.avancerad_elbilsladdning_senaste_laddningskostnad' %}
+#       {% set dur = 'sensor.avancerad_elbilsladdning_laddad_tid' %}
+#       {% set mode = states('sensor.avancerad_elbilsladdning_aktivt_styrningslage') %}
+#       {% set price = state_attr(reason, 'current_price_sek') %}
+#       {% set cap = state_attr(reason, 'max_price_sek') %}
+#       {% set quarters = state_attr(reason, 'selected_quarters') or [] %}
+#       ### {{ states(planned) }}
+#       _{{ states(reason) }}_
+#
+#       ---
+#       **Läge:** `{{ mode }}` &nbsp;|&nbsp;
+#       **Elpris:** `{{ '%.2f'|format(price)|replace('.', ',') if price is not none else '–' }} kr/kWh`
+#       _(tak {{ '%.2f'|format(cap)|replace('.', ',') if cap is not none else '–' }} kr)_
+#       **Laddad tid:** `{{ state_attr(dur, 'formatted_duration') or '0 min' }}`
+#       {% if state_attr(dur, 'remaining_formatted') %}_(kvar: {{ state_attr(dur, 'remaining_formatted') }})_{% endif %}
+#       {% if state_attr(cost, 'cost_tracking_configured') or (states(cost)|float(0) != 0) %}
+#       **Kostnad nu:** `{{ '%.2f'|format(states(cost)|float(0))|replace('.', ',') }} kr`
+#       _({{ '%.2f'|format(state_attr(cost, 'session_energy_kwh')|float(0))|replace('.', ',') }} kWh)_
+#       {% endif %}
+#       {% if states(last_cost) not in ['unknown', 'unavailable', ''] %}
+#       **Senaste laddning:** `{{ '%.2f'|format(states(last_cost)|float(0))|replace('.', ',') }} kr`
+#       _({{ state_attr(last_cost, 'energy_kwh') }} kWh, {{ state_attr(last_cost, 'charged_duration') }})_
+#       {% endif %}
+#       {% if quarters | count > 0 %}
+#
+#       **Utvalda billigaste kvartar ({{ state_attr(reason, 'selected_quarters_count') }} st):**
+#       {% for q in quarters %}- `{{ q }}`
+#       {% endfor %}
+#       {% endif %}
+#
+#   # 2. Styrknappar (kommentera bort valfri knapp för att gömma den)
+#   - type: grid
+#     columns: 2
+#     square: false
+#     cards:
+#       - type: tile
+#         entity: switch.avancerad_elbilsladdning_aktivera_smart_laddning
+#         name: Aktivera Smart laddning
+#         icon: mdi:flash-auto
+#         color: green
+#         tap_action:
+#           action: toggle
+#       - type: tile
+#         entity: switch.avancerad_elbilsladdning_ladda_nu_boost
+#         name: Ladda nu (Boost)
+#         icon: mdi:rocket-launch
+#         color: amber
+#         tap_action:
+#           action: toggle
+#       - type: tile
+#         entity: switch.avancerad_elbilsladdning_optimera_billigaste_kvartar
+#         name: Billigaste kvartar
+#         icon: mdi:chart-timeline-variant-shimmer
+#         color: indigo
+#         tap_action:
+#           action: toggle
+#       - type: tile
+#         entity: switch.avancerad_elbilsladdning_aktivera_solenergiladdning
+#         name: Aktivera solenergiladdning
+#         icon: mdi:solar-power-variant
+#         color: yellow
+#         tap_action:
+#           action: toggle
+#
+#   # 3. Snabbinställningar för pristak och max laddtid
+#   - type: entities
+#     show_header_toggle: false
+#     entities:
+#       - entity: number.avancerad_elbilsladdning_max_elpris
+#         name: Max elpris (pristak)
+#       - entity: select.avancerad_elbilsladdning_max_laddtid
+#         name: Max laddtid
+#
+#   # 4. Smart auto-döljning av "Färdig senast" när "Billigaste kvartar" är AV
+#   - type: conditional
+#     conditions:
+#       - condition: state
+#         entity: switch.avancerad_elbilsladdning_optimera_billigaste_kvartar
+#         state: "on"
+#     card:
+#       type: entities
+#       show_header_toggle: false
+#       entities:
+#         - entity: select.avancerad_elbilsladdning_fardig_senast
+#           name: Färdig senast

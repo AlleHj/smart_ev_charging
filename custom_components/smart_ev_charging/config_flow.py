@@ -1,15 +1,20 @@
-# File version: 2025-06-05 0.2.0 // ÄNDRA HÄR
-"""Config flow for Smart EV Charging integration."""
+# Version: 2026-12-10 - ConfigFlow & OptionsFlow med val för att inaktivera sol-entiteter, Elpris Kvart-typvalidering och fältförklaringar
+"""Konfigurations- och alternativflöde för Avancerad Elbilsladdning (smart_ev_charging)."""
+
+from __future__ import annotations
 
 import logging
-from collections import OrderedDict
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
-from homeassistant.core import callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
     BooleanSelectorConfig,
@@ -22,12 +27,23 @@ from homeassistant.helpers.selector import (
     NumberSelectorMode,
 )
 
+if TYPE_CHECKING:
+    import probatio as vol
+else:
+    try:
+        import probatio as vol
+    except ImportError:  # pragma: no cover
+        import voluptuous as vol
+
 from .const import (
     CONF_CHARGER_DEVICE,
     CONF_CHARGER_DYNAMIC_CURRENT_SENSOR,
     CONF_CHARGER_ENABLED_SWITCH_ID,
     CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR,
+    CONF_CHARGER_POWER_ENERGY_SENSOR,
+    CONF_COST_PRICE_SENSOR,
     CONF_DEBUG_LOGGING,
+    CONF_ENABLE_SOLAR_ENTITIES,
     CONF_EV_SOC_SENSOR,
     CONF_HOUSE_POWER_SENSOR,
     CONF_PRICE_SENSOR,
@@ -40,132 +56,185 @@ from .const import (
     DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL_SECONDS,
     DOMAIN,
+    EASEE_DOMAIN,
+    ELPRIS_KVART_DOMAIN,
+    MAX_SCAN_INTERVAL_SECONDS,
+    MIN_SCAN_INTERVAL_SECONDS,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-ALL_CONF_KEYS = [
+HELP_URL_GLOBAL = "https://github.com/AlleHj/smart_ev_charging"
+
+# Logisk fältordning i UI: Laddbox & Pris -> Smart laddning & Bil -> Solenergi -> System
+ALL_CONF_KEYS: tuple[str, ...] = (
     CONF_CHARGER_DEVICE,
     CONF_STATUS_SENSOR,
     CONF_CHARGER_ENABLED_SWITCH_ID,
     CONF_PRICE_SENSOR,
     CONF_TIME_SCHEDULE_ENTITY,
-    CONF_HOUSE_POWER_SENSOR,
-    CONF_SOLAR_PRODUCTION_SENSOR,
-    CONF_SOLAR_SCHEDULE_ENTITY,
-    CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR,
-    CONF_CHARGER_DYNAMIC_CURRENT_SENSOR,
-    CONF_SCAN_INTERVAL,
     CONF_EV_SOC_SENSOR,
     CONF_TARGET_SOC_LIMIT,
-    CONF_DEBUG_LOGGING,
-]
-
-OPTIONAL_ENTITY_CONF_KEYS = [
-    CONF_TIME_SCHEDULE_ENTITY,
-    CONF_HOUSE_POWER_SENSOR,
-    CONF_SOLAR_PRODUCTION_SENSOR,
-    CONF_SOLAR_SCHEDULE_ENTITY,
+    CONF_CHARGER_POWER_ENERGY_SENSOR,
+    CONF_COST_PRICE_SENSOR,
     CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR,
     CONF_CHARGER_DYNAMIC_CURRENT_SENSOR,
-    CONF_EV_SOC_SENSOR,
-]
-MAYBE_SELECTOR_CONF_KEYS = OPTIONAL_ENTITY_CONF_KEYS + [CONF_TARGET_SOC_LIMIT]
-
-REQUIRED_CONF_SETUP_KEYS = [
-    CONF_CHARGER_DEVICE,
-    CONF_STATUS_SENSOR,
-    CONF_CHARGER_ENABLED_SWITCH_ID,
-    CONF_PRICE_SENSOR,
-]
-
-HELP_URL_GLOBAL = (
-    "https://github.com/AlleHj/home-assistant-smart_ev_charging/blob/master/HELP.md"
+    CONF_ENABLE_SOLAR_ENTITIES,
+    CONF_SOLAR_PRODUCTION_SENSOR,
+    CONF_HOUSE_POWER_SENSOR,
+    CONF_SOLAR_SCHEDULE_ENTITY,
+    CONF_SCAN_INTERVAL,
+    CONF_DEBUG_LOGGING,
 )
 
+REQUIRED_CONF_SETUP_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_CHARGER_DEVICE,
+        CONF_STATUS_SENSOR,
+        CONF_CHARGER_ENABLED_SWITCH_ID,
+        CONF_PRICE_SENSOR,
+    }
+)
 
-def coerce_empty_string_to_none(value):
-    """Convert an empty string to None, pass other values through."""
-    if value == "":
+BOOLEAN_CONF_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_ENABLE_SOLAR_ENTITIES,
+        CONF_DEBUG_LOGGING,
+    }
+)
+
+OPTIONAL_ENTITY_CONF_KEYS: frozenset[str] = frozenset(
+    {
+        CONF_TIME_SCHEDULE_ENTITY,
+        CONF_HOUSE_POWER_SENSOR,
+        CONF_SOLAR_PRODUCTION_SENSOR,
+        CONF_SOLAR_SCHEDULE_ENTITY,
+        CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR,
+        CONF_CHARGER_DYNAMIC_CURRENT_SENSOR,
+        CONF_CHARGER_POWER_ENERGY_SENSOR,
+        CONF_COST_PRICE_SENSOR,
+        CONF_EV_SOC_SENSOR,
+    }
+)
+
+MAYBE_SELECTOR_CONF_KEYS: frozenset[str] = OPTIONAL_ENTITY_CONF_KEYS | {
+    CONF_TARGET_SOC_LIMIT
+}
+
+
+def is_elpris_kvart_installed(hass: HomeAssistant) -> bool:
+    """Kontrollerar om integrationen Elpris Kvart finns konfigurerad i Home Assistant.
+
+    Args:
+        hass: Home Assistant-instansen.
+
+    Returns:
+        True om minst en konfigurationspost för elpris_kvart finns, annars False.
+    """
+    return bool(hass.config_entries.async_entries(ELPRIS_KVART_DOMAIN))
+
+
+def validate_elpris_kvart_sensor(
+    hass: HomeAssistant, entity_id: str | None
+) -> str | None:
+    """Validerar att angiven prissensor är en kvartsuppdaterad prissensor från Elpris Kvart.
+
+    Avvisar både sensorer från andra integrationer ('invalid_price_sensor') och
+    hjälpsensorer i Elpris Kvart som visar fast påslag eller dygnssnitt ('invalid_price_sensor_type').
+
+    Args:
+        hass: Home Assistant-instansen.
+        entity_id: Entitets-ID som valts för elprissensorn.
+
+    Returns:
+        None om sensorn är giltig, annars felnyckel för översättning.
+    """
+    if not entity_id or not isinstance(entity_id, str):
+        return "required_field"
+    cleaned = entity_id.strip()
+    if not cleaned.startswith("sensor."):
+        return "invalid_price_sensor"
+
+    ent_reg = er.async_get(hass)
+    reg_entry = ent_reg.async_get(cleaned)
+    if reg_entry is not None:
+        if reg_entry.platform != ELPRIS_KVART_DOMAIN:
+            return "invalid_price_sensor"
+        uid_lower = (reg_entry.unique_id or "").lower()
+        if "surcharge" in uid_lower or "average" in uid_lower:
+            return "invalid_price_sensor_type"
         return None
-    return value
+
+    # Defensiv fallback om en Elpris Kvart-sensor ännu saknar registerpost i test
+    state_obj = hass.states.get(cleaned)
+    if state_obj is not None and "price_area" in state_obj.attributes:
+        if "price_points_today" in state_obj.attributes:
+            return "invalid_price_sensor_type"
+        return None
+
+    return "invalid_price_sensor"
 
 
-def _build_common_schema(
-    current_settings: dict[str, Any],
-    user_input_for_repopulating: dict | None = None,
-    is_options_flow: bool = False,
-) -> vol.Schema:
-    """Bygger upp ett gemensamt Voluptuous-schema."""
+def is_valid_elpris_kvart_sensor(hass: HomeAssistant, entity_id: str | None) -> bool:
+    """Kontrollerar om angiven prissensor är en giltig Elpris Kvart-prissensor.
 
-    def _get_current_or_repop_value(conf_key: str, default_val: Any = None) -> Any:
-        if (
-            user_input_for_repopulating is not None
-            and conf_key in user_input_for_repopulating
-        ):
-            return user_input_for_repopulating[conf_key]
-        return current_settings.get(conf_key, default_val)
+    Args:
+        hass: Home Assistant-instansen.
+        entity_id: Entitets-ID att kontrollera.
 
-    defined_fields_with_selectors = OrderedDict()
-    defined_fields_with_selectors[CONF_CHARGER_DEVICE] = (
-        _get_current_or_repop_value(CONF_CHARGER_DEVICE),
-        DeviceSelector(DeviceSelectorConfig(integration="easee")),
+    Returns:
+        True om sensorn är giltig, annars False.
+    """
+    return validate_elpris_kvart_sensor(hass, entity_id) is None
+
+
+def _build_selector_map(hass: HomeAssistant) -> dict[str, Any]:
+    """Skapar selektorer för samtliga fält i konfigurations- och alternativflödet.
+
+    Om Easee-integrationen är installerad filtreras enhetsväljaren strikt på 'easee',
+    annars tillåts valfri enhet i Home Assistant så att demo-entiteter i Dev Containern kan testas.
+
+    Args:
+        hass: Home Assistant-instansen.
+
+    Returns:
+        Ett uppslagsverk från konfigurationsnyckel till motsvarande Home Assistant-selektor.
+    """
+    easee_configured = bool(hass.config_entries.async_entries(EASEE_DOMAIN))
+    charger_selector = (
+        DeviceSelector(DeviceSelectorConfig(integration=EASEE_DOMAIN))
+        if easee_configured
+        else DeviceSelector(DeviceSelectorConfig())
     )
-    defined_fields_with_selectors[CONF_STATUS_SENSOR] = (
-        _get_current_or_repop_value(CONF_STATUS_SENSOR),
-        EntitySelector(EntitySelectorConfig(domain="sensor", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_CHARGER_ENABLED_SWITCH_ID] = (
-        _get_current_or_repop_value(CONF_CHARGER_ENABLED_SWITCH_ID),
-        EntitySelector(EntitySelectorConfig(domain="switch", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_PRICE_SENSOR] = (
-        _get_current_or_repop_value(CONF_PRICE_SENSOR),
-        EntitySelector(EntitySelectorConfig(domain="sensor", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_TIME_SCHEDULE_ENTITY] = (
-        _get_current_or_repop_value(CONF_TIME_SCHEDULE_ENTITY),
-        EntitySelector(EntitySelectorConfig(domain="schedule", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_HOUSE_POWER_SENSOR] = (
-        _get_current_or_repop_value(CONF_HOUSE_POWER_SENSOR),
-        EntitySelector(
+    return {
+        CONF_CHARGER_DEVICE: charger_selector,
+        CONF_STATUS_SENSOR: EntitySelector(
+            EntitySelectorConfig(domain="sensor", multiple=False)
+        ),
+        CONF_CHARGER_ENABLED_SWITCH_ID: EntitySelector(
+            EntitySelectorConfig(domain="switch", multiple=False)
+        ),
+        CONF_PRICE_SENSOR: EntitySelector(
             EntitySelectorConfig(
-                domain="sensor", device_class=SensorDeviceClass.POWER, multiple=False
+                integration=ELPRIS_KVART_DOMAIN,
+                domain="sensor",
+                multiple=False,
             )
         ),
-    )
-    defined_fields_with_selectors[CONF_SOLAR_PRODUCTION_SENSOR] = (
-        _get_current_or_repop_value(CONF_SOLAR_PRODUCTION_SENSOR),
-        EntitySelector(
+        CONF_TIME_SCHEDULE_ENTITY: EntitySelector(
             EntitySelectorConfig(
-                domain="sensor", device_class=SensorDeviceClass.POWER, multiple=False
+                domain=["schedule", "input_boolean"],
+                multiple=False,
             )
         ),
-    )
-    defined_fields_with_selectors[CONF_SOLAR_SCHEDULE_ENTITY] = (
-        _get_current_or_repop_value(CONF_SOLAR_SCHEDULE_ENTITY),
-        EntitySelector(EntitySelectorConfig(domain="schedule", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR] = (
-        _get_current_or_repop_value(CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR),
-        EntitySelector(EntitySelectorConfig(domain="sensor", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_CHARGER_DYNAMIC_CURRENT_SENSOR] = (
-        _get_current_or_repop_value(CONF_CHARGER_DYNAMIC_CURRENT_SENSOR),
-        EntitySelector(EntitySelectorConfig(domain="sensor", multiple=False)),
-    )
-    defined_fields_with_selectors[CONF_EV_SOC_SENSOR] = (
-        _get_current_or_repop_value(CONF_EV_SOC_SENSOR),
-        EntitySelector(
+        CONF_EV_SOC_SENSOR: EntitySelector(
             EntitySelectorConfig(
-                domain="sensor", device_class=SensorDeviceClass.BATTERY, multiple=False
+                domain="sensor",
+                device_class=SensorDeviceClass.BATTERY,
+                multiple=False,
             )
         ),
-    )
-    defined_fields_with_selectors[CONF_TARGET_SOC_LIMIT] = (
-        _get_current_or_repop_value(CONF_TARGET_SOC_LIMIT),
-        NumberSelector(
+        CONF_TARGET_SOC_LIMIT: NumberSelector(
             NumberSelectorConfig(
                 min=0,
                 max=100,
@@ -174,275 +243,363 @@ def _build_common_schema(
                 unit_of_measurement="%",
             )
         ),
-    )
-    defined_fields_with_selectors[CONF_SCAN_INTERVAL] = (
-        _get_current_or_repop_value(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS),
-        NumberSelector(
+        CONF_CHARGER_POWER_ENERGY_SENSOR: EntitySelector(
+            EntitySelectorConfig(
+                domain="sensor",
+                device_class=[SensorDeviceClass.POWER, SensorDeviceClass.ENERGY],
+                multiple=False,
+            )
+        ),
+        CONF_COST_PRICE_SENSOR: EntitySelector(
+            EntitySelectorConfig(domain="sensor", multiple=False)
+        ),
+        CONF_CHARGER_MAX_CURRENT_LIMIT_SENSOR: EntitySelector(
+            EntitySelectorConfig(domain="sensor", multiple=False)
+        ),
+        CONF_CHARGER_DYNAMIC_CURRENT_SENSOR: EntitySelector(
+            EntitySelectorConfig(domain="sensor", multiple=False)
+        ),
+        CONF_ENABLE_SOLAR_ENTITIES: BooleanSelector(BooleanSelectorConfig()),
+        CONF_SOLAR_PRODUCTION_SENSOR: EntitySelector(
+            EntitySelectorConfig(
+                domain="sensor",
+                device_class=SensorDeviceClass.POWER,
+                multiple=False,
+            )
+        ),
+        CONF_HOUSE_POWER_SENSOR: EntitySelector(
+            EntitySelectorConfig(
+                domain="sensor",
+                device_class=SensorDeviceClass.POWER,
+                multiple=False,
+            )
+        ),
+        CONF_SOLAR_SCHEDULE_ENTITY: EntitySelector(
+            EntitySelectorConfig(
+                domain=["schedule", "input_boolean"],
+                multiple=False,
+            )
+        ),
+        CONF_SCAN_INTERVAL: NumberSelector(
             NumberSelectorConfig(
-                min=10,
-                max=3600,
+                min=MIN_SCAN_INTERVAL_SECONDS,
+                max=MAX_SCAN_INTERVAL_SECONDS,
                 step=1,
                 mode=NumberSelectorMode.BOX,
                 unit_of_measurement="sekunder",
             )
         ),
-    )
-    defined_fields_with_selectors[CONF_DEBUG_LOGGING] = (
-        _get_current_or_repop_value(CONF_DEBUG_LOGGING, False),
-        BooleanSelector(BooleanSelectorConfig()),
-    )
+        CONF_DEBUG_LOGGING: BooleanSelector(BooleanSelectorConfig()),
+    }
 
-    final_schema_dict = OrderedDict()
+
+def _build_common_schema(
+    hass: HomeAssistant,
+    current_settings: dict[str, Any],
+    user_input_for_repopulating: dict[str, Any] | None = None,
+    *,
+    is_options_flow: bool = False,
+) -> vol.Schema:
+    """Bygger ett gemensamt formulärschema för både ConfigFlow och OptionsFlow.
+
+    Args:
+        hass: Home Assistant-instansen.
+        current_settings: Befintliga sparade inställningar (data sammanslaget med options).
+        user_input_for_repopulating: Senast inskickad användarinmatning vid valideringsfel.
+        is_options_flow: True om schemat byggs för OptionsFlow, False för ConfigFlow.
+
+    Returns:
+        Ett probatio/voluptuous-schema anpassat för aktuellt formulärsteg.
+    """
+    selectors = _build_selector_map(hass)
+    schema_dict: dict[Any, Any] = {}
     is_initial_setup_display = (
         not is_options_flow and user_input_for_repopulating is None
     )
 
-    for conf_key, (
-        val_for_ui_default,
-        selector_instance_orig,
-    ) in defined_fields_with_selectors.items():
-        selector_instance_final = selector_instance_orig
+    for conf_key in ALL_CONF_KEYS:
+        selector_orig = selectors[conf_key]
+        if (
+            user_input_for_repopulating is not None
+            and conf_key in user_input_for_repopulating
+        ):
+            val_for_ui: Any = user_input_for_repopulating[conf_key]
+        elif conf_key == CONF_SCAN_INTERVAL:
+            val_for_ui = current_settings.get(conf_key, DEFAULT_SCAN_INTERVAL_SECONDS)
+        elif conf_key in BOOLEAN_CONF_KEYS:
+            val_for_ui = current_settings.get(conf_key, False)
+        else:
+            val_for_ui = current_settings.get(conf_key)
 
         if is_options_flow:
-            ui_suggestion = val_for_ui_default if val_for_ui_default is not None else ""
-            if conf_key in MAYBE_SELECTOR_CONF_KEYS:
-                selector_instance_final = vol.Maybe(selector_instance_orig)
-                ui_suggestion = (
-                    ""
-                    if conf_key in OPTIONAL_ENTITY_CONF_KEYS
-                    and val_for_ui_default is None
-                    else val_for_ui_default
+            field_validator: Any = (
+                vol.Maybe(selector_orig)
+                if conf_key in MAYBE_SELECTOR_CONF_KEYS
+                else selector_orig
+            )
+            if conf_key in BOOLEAN_CONF_KEYS:
+                schema_dict[vol.Optional(conf_key, default=bool(val_for_ui))] = (
+                    field_validator
                 )
-
-            if conf_key == CONF_DEBUG_LOGGING:
-                final_schema_dict[
-                    vol.Optional(conf_key, default=bool(val_for_ui_default))
-                ] = selector_instance_final
             elif conf_key == CONF_SCAN_INTERVAL:
-                final_schema_dict[
+                schema_dict[
                     vol.Optional(
                         conf_key,
-                        default=int(
-                            val_for_ui_default or DEFAULT_SCAN_INTERVAL_SECONDS
-                        ),
+                        default=int(val_for_ui or DEFAULT_SCAN_INTERVAL_SECONDS),
                     )
-                ] = selector_instance_final
+                ] = field_validator
             else:
-                final_schema_dict[
+                ui_suggestion = (
+                    ""
+                    if conf_key in OPTIONAL_ENTITY_CONF_KEYS and val_for_ui is None
+                    else (val_for_ui if val_for_ui is not None else "")
+                )
+                schema_dict[
                     vol.Optional(
                         conf_key, description={"suggested_value": ui_suggestion}
                     )
-                ] = selector_instance_final
+                ] = field_validator
 
         elif is_initial_setup_display:
             if conf_key in REQUIRED_CONF_SETUP_KEYS:
-                final_schema_dict[vol.Required(conf_key, default=vol.UNDEFINED)] = (
-                    selector_instance_orig
+                schema_dict[vol.Required(conf_key, default=vol.UNDEFINED)] = (
+                    selector_orig
                 )
             elif conf_key in MAYBE_SELECTOR_CONF_KEYS:
-                final_schema_dict[vol.Optional(conf_key, default=None)] = vol.Maybe(
-                    selector_instance_orig
+                schema_dict[vol.Optional(conf_key, default=None)] = vol.Maybe(
+                    selector_orig
                 )
             elif conf_key == CONF_SCAN_INTERVAL:
-                final_schema_dict[
+                schema_dict[
                     vol.Optional(conf_key, default=DEFAULT_SCAN_INTERVAL_SECONDS)
-                ] = selector_instance_orig
-            elif conf_key == CONF_DEBUG_LOGGING:
-                final_schema_dict[vol.Optional(conf_key, default=False)] = (
-                    selector_instance_orig
+                ] = selector_orig
+            elif conf_key in BOOLEAN_CONF_KEYS:
+                schema_dict[vol.Optional(conf_key, default=False)] = selector_orig
+            else:
+                schema_dict[vol.Optional(conf_key, default=val_for_ui)] = selector_orig
+
+        else:
+            repop_validator: Any = (
+                vol.Maybe(selector_orig)
+                if conf_key in MAYBE_SELECTOR_CONF_KEYS
+                else selector_orig
+            )
+            if conf_key in REQUIRED_CONF_SETUP_KEYS:
+                schema_dict[vol.Required(conf_key, default=val_for_ui)] = (
+                    repop_validator
                 )
             else:
-                final_schema_dict[
-                    vol.Optional(conf_key, default=val_for_ui_default)
-                ] = selector_instance_orig
-        else:
-            current_selector_repop = selector_instance_orig
-            if conf_key in MAYBE_SELECTOR_CONF_KEYS:
-                current_selector_repop = vol.Maybe(selector_instance_orig)
-            if conf_key in REQUIRED_CONF_SETUP_KEYS:
-                final_schema_dict[
-                    vol.Required(conf_key, default=val_for_ui_default)
-                ] = current_selector_repop
-            else:
-                final_schema_dict[
-                    vol.Optional(conf_key, default=val_for_ui_default)
-                ] = current_selector_repop
+                schema_dict[vol.Optional(conf_key, default=val_for_ui)] = (
+                    repop_validator
+                )
 
-    return vol.Schema(final_schema_dict)
+    return vol.Schema(schema_dict)
+
+
+def _validate_and_normalize_input(
+    hass: HomeAssistant,
+    user_input: dict[str, Any],
+    fallback_settings: dict[str, Any] | None = None,
+    *,
+    is_options_flow: bool = False,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Validerar och normaliserar formulärdata för både ConfigFlow och OptionsFlow.
+
+    Args:
+        hass: Home Assistant-instansen för kontroll mot EntityRegistry.
+        user_input: Mottagna värden från användargränssnittet.
+        fallback_settings: Befintliga inställningar för fält som ej ändrats i OptionsFlow.
+        is_options_flow: True om anropet kommer från OptionsFlow.
+
+    Returns:
+        En tupel med (normaliserad_data, feluppslagsverk).
+    """
+    normalized: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    existing = fallback_settings or {}
+
+    for conf_key in ALL_CONF_KEYS:
+        raw_val = user_input.get(conf_key)
+
+        if conf_key in BOOLEAN_CONF_KEYS:
+            if conf_key in user_input:
+                normalized[conf_key] = bool(isinstance(raw_val, bool) and raw_val)
+            else:
+                normalized[conf_key] = bool(existing.get(conf_key, False))
+            continue
+
+        if conf_key in OPTIONAL_ENTITY_CONF_KEYS:
+            if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+                normalized[conf_key] = None
+            else:
+                normalized[conf_key] = str(raw_val).strip()
+            continue
+
+        if conf_key == CONF_TARGET_SOC_LIMIT:
+            if raw_val is None or str(raw_val).strip() == "":
+                normalized[conf_key] = None
+            else:
+                try:
+                    soc_val = float(raw_val)
+                    if not (0.0 <= soc_val <= 100.0):
+                        errors[conf_key] = "invalid_target_soc"
+                    else:
+                        normalized[conf_key] = soc_val
+                except (TypeError, ValueError):
+                    errors[conf_key] = "invalid_target_soc"
+            continue
+
+        if conf_key == CONF_SCAN_INTERVAL:
+            if raw_val is None or str(raw_val).strip() == "":
+                normalized[conf_key] = DEFAULT_SCAN_INTERVAL_SECONDS
+            else:
+                try:
+                    scan_val = int(raw_val)
+                    if not (
+                        MIN_SCAN_INTERVAL_SECONDS
+                        <= scan_val
+                        <= MAX_SCAN_INTERVAL_SECONDS
+                    ):
+                        errors[conf_key] = "invalid_scan_interval"
+                    else:
+                        normalized[conf_key] = scan_val
+                except (TypeError, ValueError):
+                    errors[conf_key] = "invalid_scan_interval"
+            continue
+
+        if conf_key in REQUIRED_CONF_SETUP_KEYS:
+            effective_val = raw_val
+            if (
+                is_options_flow
+                and (
+                    effective_val is None
+                    or (isinstance(effective_val, str) and not effective_val.strip())
+                )
+                and conf_key not in user_input
+            ):
+                effective_val = existing.get(conf_key)
+
+            if effective_val is None or (
+                isinstance(effective_val, str) and not effective_val.strip()
+            ):
+                errors[conf_key] = "required_field"
+            else:
+                cleaned_str = str(effective_val).strip()
+                if conf_key == CONF_PRICE_SENSOR:
+                    price_error = validate_elpris_kvart_sensor(hass, cleaned_str)
+                    if price_error is not None:
+                        errors[conf_key] = price_error
+                    else:
+                        normalized[conf_key] = cleaned_str
+                else:
+                    normalized[conf_key] = cleaned_str
+            continue
+
+        normalized[conf_key] = raw_val
+
+    return normalized, errors
 
 
 class SmartEVChargingOptionsFlowHandler(OptionsFlow):
-    """Hanterar alternativflödet för Smart EV Charging."""
-
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        """Initierar alternativflödet."""
+    """Hanterar alternativflödet (OptionsFlow) för Avancerad Elbilsladdning."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Hanterar alternativen."""
-        errors: dict[str, str] = {}
-        current_settings = {**self.config_entry.data, **self.config_entry.options}
+    ) -> ConfigFlowResult:
+        """Visar och sparar uppdaterade alternativ för integrationen.
+
+        Args:
+            user_input: Inskickade alternativ från formuläret eller None vid öppning.
+
+        Returns:
+            ConfigFlowResult som antingen visar formuläret eller sparar posten.
+        """
+        current_settings: dict[str, Any] = {
+            **self.config_entry.data,
+            **self.config_entry.options,
+        }
 
         if user_input is not None:
             _LOGGER.debug("OptionsFlow: Mottaget user_input: %s", user_input)
-            options_to_save = {}
-            validation_ok = True
-
-            for conf_key in ALL_CONF_KEYS:
-                value_from_form = user_input.get(conf_key)
-
-                if conf_key == CONF_DEBUG_LOGGING:
-                    options_to_save[conf_key] = (
-                        isinstance(value_from_form, bool) and value_from_form
-                    )
-                elif conf_key in OPTIONAL_ENTITY_CONF_KEYS:
-                    options_to_save[conf_key] = (
-                        None
-                        if value_from_form == "" or value_from_form is None
-                        else value_from_form
-                    )
-                elif conf_key == CONF_TARGET_SOC_LIMIT:
-                    if (
-                        value_from_form is None
-                        or value_from_form == ""
-                        or str(value_from_form).strip() == ""
-                    ):
-                        options_to_save[conf_key] = None
-                    else:
-                        try:
-                            soc_val = float(value_from_form)
-                            if not (0 <= soc_val <= 100):
-                                errors[conf_key] = "invalid_target_soc"
-                                validation_ok = False
-                            else:
-                                options_to_save[conf_key] = soc_val
-                        except (ValueError, TypeError):
-                            errors[conf_key] = "invalid_target_soc"
-                            validation_ok = False
-                elif conf_key == CONF_SCAN_INTERVAL:
-                    if (
-                        value_from_form is None
-                        or value_from_form == ""
-                        or str(value_from_form).strip() == ""
-                    ):
-                        options_to_save[conf_key] = DEFAULT_SCAN_INTERVAL_SECONDS
-                    else:
-                        try:
-                            scan_val = int(value_from_form)
-                            if not (10 <= scan_val <= 3600):
-                                errors[conf_key] = "invalid_scan_interval"
-                                validation_ok = False
-                            else:
-                                options_to_save[conf_key] = scan_val
-                        except (ValueError, TypeError):
-                            errors[conf_key] = "invalid_scan_interval"
-                            validation_ok = False
-                elif value_from_form is not None:
-                    options_to_save[conf_key] = value_from_form
-                elif conf_key in REQUIRED_CONF_SETUP_KEYS:
-                    options_to_save[conf_key] = current_settings.get(conf_key)
-                else:
-                    options_to_save[conf_key] = None
-
-            if not validation_ok:
+            options_to_save, errors = _validate_and_normalize_input(
+                self.hass,
+                user_input,
+                current_settings,
+                is_options_flow=True,
+            )
+            if errors:
                 return self.async_show_form(
                     step_id="init",
                     data_schema=_build_common_schema(
-                        current_settings, user_input, is_options_flow=True
+                        self.hass,
+                        current_settings,
+                        user_input,
+                        is_options_flow=True,
                     ),
                     errors=errors,
                     description_placeholders={"help_url": HELP_URL_GLOBAL},
                 )
+
             _LOGGER.debug("OptionsFlow: Sparar options: %s", options_to_save)
             return self.async_create_entry(title="", data=options_to_save)
 
         return self.async_show_form(
             step_id="init",
             data_schema=_build_common_schema(
-                current_settings, None, is_options_flow=True
+                self.hass,
+                current_settings,
+                None,
+                is_options_flow=True,
             ),
-            errors=errors,
+            errors={},
             description_placeholders={"help_url": HELP_URL_GLOBAL},
         )
 
 
 class SmartEVChargingConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Hanterar konfigurationsflödet för Smart EV Charging."""
+    """Hanterar nyinstallation via konfigurationsflödet för Avancerad Elbilsladdning."""
 
     VERSION = 1
 
-    async def is_matching(self, import_info: dict[str, Any]) -> bool:
-        """Avgör om en upptäckt enhet matchar detta flöde."""
-        return False
-
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Hanterar det initiala användarsteget för konfigurationen."""
-        errors: dict[str, str] = {}
+    ) -> ConfigFlowResult:
+        """Hanterar användarens initiala konfigurationssteg och kräver Elpris Kvart.
+
+        Args:
+            user_input: Inmatade konfigurationsvärden eller None vid första visning.
+
+        Returns:
+            ConfigFlowResult som avbryter om Elpris Kvart saknas, visar formulär eller skapar post.
+        """
+        if not is_elpris_kvart_installed(self.hass):
+            _LOGGER.warning(
+                "Avbryter konfiguration av %s: Elpris Kvart (%s) är inte installerad.",
+                DOMAIN,
+                ELPRIS_KVART_DOMAIN,
+            )
+            return self.async_abort(reason="elpris_kvart_not_installed")
 
         if user_input is not None:
-            _LOGGER.debug("ConfigFlow User Step: Mottaget user_input: %s", user_input)
-            data_to_save = {}
-            validation_ok = True
-
-            for conf_key in ALL_CONF_KEYS:
-                value = user_input.get(conf_key)
-
-                if conf_key == CONF_DEBUG_LOGGING:
-                    data_to_save[conf_key] = isinstance(value, bool) and value
-                elif conf_key in OPTIONAL_ENTITY_CONF_KEYS:
-                    data_to_save[conf_key] = (
-                        None if value == "" or value is None else value
-                    )
-                elif conf_key == CONF_TARGET_SOC_LIMIT:
-                    if value is None or value == "" or str(value).strip() == "":
-                        data_to_save[conf_key] = None
-                    else:
-                        try:
-                            soc_val = float(value)
-                            if not (0 <= soc_val <= 100):
-                                errors[conf_key] = "invalid_target_soc"
-                                validation_ok = False
-                            else:
-                                data_to_save[conf_key] = soc_val
-                        except (ValueError, TypeError):
-                            errors[conf_key] = "invalid_target_soc"
-                            validation_ok = False
-                elif conf_key == CONF_SCAN_INTERVAL:
-                    if value is None or value == "" or str(value).strip() == "":
-                        data_to_save[conf_key] = DEFAULT_SCAN_INTERVAL_SECONDS
-                    else:
-                        try:
-                            scan_val = int(value)
-                            if not (10 <= scan_val <= 3600):
-                                errors[conf_key] = "invalid_scan_interval"
-                                validation_ok = False
-                            else:
-                                data_to_save[conf_key] = scan_val
-                        except (ValueError, TypeError):
-                            errors[conf_key] = "invalid_scan_interval"
-                            validation_ok = False
-                elif value is not None:
-                    data_to_save[conf_key] = value
-                elif conf_key in REQUIRED_CONF_SETUP_KEYS:
-                    errors[conf_key] = "required_field"
-                    validation_ok = False
-                else:
-                    data_to_save[conf_key] = None
-
-            if not validation_ok:
+            _LOGGER.debug("ConfigFlow: Mottaget user_input: %s", user_input)
+            data_to_save, errors = _validate_and_normalize_input(
+                self.hass,
+                user_input,
+                is_options_flow=False,
+            )
+            if errors:
                 return self.async_show_form(
                     step_id="user",
                     data_schema=_build_common_schema(
-                        {}, user_input, is_options_flow=False
+                        self.hass,
+                        {},
+                        user_input,
+                        is_options_flow=False,
                     ),
                     errors=errors,
                     description_placeholders={"help_url": HELP_URL_GLOBAL},
                 )
 
-            _LOGGER.debug("Initial konfigurationsdata att spara: %s", data_to_save)
             await self.async_set_unique_id(f"{DOMAIN}_smart_charger_main_instance")
             self._abort_if_unique_id_configured()
 
@@ -450,14 +607,25 @@ class SmartEVChargingConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=_build_common_schema({}, None, is_options_flow=False),
-            errors=errors,
+            data_schema=_build_common_schema(
+                self.hass, {}, None, is_options_flow=False
+            ),
+            errors={},
             description_placeholders={"help_url": HELP_URL_GLOBAL},
         )
 
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: ConfigEntry,
+        config_entry: ConfigEntry[Any],
     ) -> SmartEVChargingOptionsFlowHandler:
-        return SmartEVChargingOptionsFlowHandler(config_entry)
+        """Returnerar hanteraren för integrationens alternativflöde.
+
+        Args:
+            config_entry: Aktuell konfigurationspost (krävs av Home Assistants signatur).
+
+        Returns:
+            En ny instans av SmartEVChargingOptionsFlowHandler.
+        """
+        del config_entry
+        return SmartEVChargingOptionsFlowHandler()

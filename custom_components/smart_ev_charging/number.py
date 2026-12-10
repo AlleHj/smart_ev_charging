@@ -1,167 +1,228 @@
-# File version: 2025-06-05 0.2.0
+# Version: 2026-12-10 - Number-plattform med stöd för 0,00 kr och minuspriser samt villkorade solenergi-nummer
+"""Number-entiteter för Avancerad Elbilsladdning (smart_ev_charging)."""
+
+from __future__ import annotations
+
 import logging
 
-from homeassistant.components.number import NumberEntity, NumberMode, RestoreNumber
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberMode,
+    RestoreNumber,
+)
+from homeassistant.const import UnitOfElectricCurrent, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import SmartEVChargingConfigEntry
 from .const import (
-    DEFAULT_NAME,
+    DEFAULT_MAX_PRICE_SEK,
+    DEFAULT_MIN_SOLAR_CURRENT_A,
+    DEFAULT_SOLAR_BUFFER_W,
     DOMAIN,
     ENTITY_ID_SUFFIX_MAX_PRICE_NUMBER,
     ENTITY_ID_SUFFIX_MIN_SOLAR_CHARGE_CURRENT_A_NUMBER,
     ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER,
+    MAX_MAX_PRICE_SEK,
+    MAX_SOLAR_BUFFER_W,
+    MAX_SOLAR_CURRENT_A,
+    MIN_MAX_PRICE_SEK,
+    MIN_SOLAR_BUFFER_W,
+    MIN_SOLAR_CURRENT_A,
+    STEP_MAX_PRICE_SEK,
+    STEP_SOLAR_BUFFER_W,
+    STEP_SOLAR_CURRENT_A,
 )
+from .coordinator import SmartEVChargingCoordinator
+from .entity import SmartEVChargingEntity
 
-_LOGGER = logging.getLogger(f"custom_components.{DOMAIN}") # Använd komponent-specifik logger
+_LOGGER = logging.getLogger(f"custom_components.{DOMAIN}")
 
-DEFAULT_MAX_PRICE = 1.5
-MIN_PRICE = 0.0
-MAX_PRICE = 10.0
-PRICE_STEP = 0.01
-
-DEFAULT_SOLAR_BUFFER = 50
-MIN_SOLAR_BUFFER = 0
-MAX_SOLAR_BUFFER = 2000
-SOLAR_BUFFER_STEP = 10
-
-DEFAULT_MIN_SOLAR_CURRENT_A = 6
-MIN_SOLAR_CURRENT_A = 1 # Minsta möjliga för de flesta system är 6A, men tillåt lägre för flexibilitet.
-MAX_SOLAR_CURRENT_A = 16
-SOLAR_CURRENT_A_STEP = 1
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: SmartEVChargingConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the number platform for Smart EV Charging."""
-    _LOGGER.debug("NUMBER PLATFORM: async_setup_entry startar.")
-    entities_to_add = [
-        MaxPriceNumberEntity(config_entry),
-        SolarSurplusBufferNumberEntity(config_entry),
-        MinSolarChargeCurrentNumberEntity(config_entry)
+    """Sätter upp number-plattformen för en konfigurationspost.
+
+    Args:
+        hass: Home Assistant-instansen.
+        entry: Aktuell konfigurationspost med runtime_data.
+        async_add_entities: Callback för att registrera entiteter.
+    """
+    del hass
+    coordinator = entry.runtime_data.coordinator
+    entities: list[SmartChargingBaseNumber] = [
+        MaxPriceNumberEntity(coordinator, entry.entry_id),
     ]
-    async_add_entities(entities_to_add, True) # True för att indikera att entiteterna ska återställas
-    _LOGGER.debug("NUMBER PLATFORM: %s entiteter tillagda.", len(entities_to_add))
-
-class MaxPriceNumberEntity(RestoreNumber, NumberEntity):
-    _attr_should_poll = False
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self._config_entry = config_entry
-        self._attr_unique_id = f"{config_entry.entry_id}_{ENTITY_ID_SUFFIX_MAX_PRICE_NUMBER}"
-        self._attr_name = f"{DEFAULT_NAME} Max Elpris"
-        self._attr_native_min_value = MIN_PRICE
-        self._attr_native_max_value = MAX_PRICE
-        self._attr_native_step = PRICE_STEP
-        self._attr_native_unit_of_measurement = "SEK/kWh" # Antag SEK, enheten kan behöva vara mer dynamisk
-        self._attr_mode = NumberMode.BOX
-        self._attr_icon = "mdi:currency-usd"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)}, name=DEFAULT_NAME, manufacturer="AllehJ Integrationer", model="Smart EV Charger Control", entry_type="service"
+    if coordinator.are_solar_entities_enabled:
+        entities.extend(
+            [
+                SolarSurplusBufferNumberEntity(coordinator, entry.entry_id),
+                MinSolarChargeCurrentNumberEntity(coordinator, entry.entry_id),
+            ]
         )
-        self._attr_native_value: float | None = None # Initiera som None
-        _LOGGER.info("%s initialiserad", self.name)
+
+    async_add_entities(entities)
+
+
+class SmartChargingBaseNumber(SmartEVChargingEntity, RestoreNumber):
+    """Gemensam återställningsbar basklass för number-entiteter i integrationen."""
+
+    _attr_mode = NumberMode.BOX
+
+    def __init__(
+        self,
+        coordinator: SmartEVChargingCoordinator,
+        entry_id: str,
+        entity_suffix: str,
+        *,
+        min_value: float,
+        max_value: float,
+        step: float,
+        default_value: float,
+        unit: str,
+        icon: str,
+        decimals: int = 0,
+        device_class: NumberDeviceClass | None = None,
+    ) -> None:
+        """Initialiserar nummer-entiteten med gränsvärden, enhet och standardvärde.
+
+        Args:
+            coordinator: Integrationens huvudkoordinator.
+            entry_id: Konfigurationspostens unika ID.
+            entity_suffix: Suffix för unique_id och translation_key.
+            min_value: Lägsta tillåtna värde.
+            max_value: Högsta tillåtna värde.
+            step: Stegstorlek i gränssnittet.
+            default_value: Standardvärde om inget sparat tillstånd finns.
+            unit: Måttenhet.
+            icon: MDI-ikon.
+            decimals: Antal decimaler vid avrundning.
+            device_class: Valfri NumberDeviceClass.
+        """
+        super().__init__(coordinator, entry_id, entity_suffix)
+        self._attr_native_min_value = min_value
+        self._attr_native_max_value = max_value
+        self._attr_native_step = step
+        self._attr_native_unit_of_measurement = unit
+        self._attr_icon = icon
+        if device_class is not None:
+            self._attr_device_class = device_class
+        self._default_value = default_value
+        self._decimals = decimals
+        self._attr_native_value: float | None = default_value
 
     async def async_added_to_hass(self) -> None:
+        """Återställer senast sparat numeriskt värde och registrerar entiteten hos koordinatorn."""
         await super().async_added_to_hass()
         last_number_data = await self.async_get_last_number_data()
-        if last_number_data is not None and last_number_data.native_value is not None:
-            self._attr_native_value = last_number_data.native_value
-            _LOGGER.debug("Återställt värde för %s till: %s", self.unique_id, self._attr_native_value)
-        elif self._attr_native_value is None: # Om inget återställt och inte satt i init
-            self._attr_native_value = DEFAULT_MAX_PRICE
-            _LOGGER.debug("Inget sparat värde för %s, sätter till default: %s", self.unique_id, self._attr_native_value)
-        # self.async_write_ha_state() # Behövs inte här, sker vid set_native_value eller om HA begär det
-
-    async def async_set_native_value(self, value: float) -> None:
-        if value is None:
-            _LOGGER.warning("Försökte sätta None-värde för %s, ignorerar.", self.name)
-            return
-
-        if self._attr_native_min_value <= value <= self._attr_native_max_value:
-            self._attr_native_value = round(value, len(str(PRICE_STEP).split('.')[-1]) if '.' in str(PRICE_STEP) else 0) # Avrunda till stegprecision
-            self.async_write_ha_state()
-            _LOGGER.info("%s satt till: %s %s", self.name, self._attr_native_value, self._attr_native_unit_of_measurement)
+        if (
+            last_number_data is not None
+            and last_number_data.native_value is not None
+            and self._attr_native_min_value
+            <= float(last_number_data.native_value)
+            <= self._attr_native_max_value
+        ):
+            self._attr_native_value = float(last_number_data.native_value)
         else:
-            _LOGGER.warning("Ogiltigt värde för %s: %s. Tillåtet intervall: %s-%s.", self.name, value, self._attr_native_min_value, self._attr_native_max_value)
+            self._attr_native_value = self._default_value
 
-class SolarSurplusBufferNumberEntity(RestoreNumber, NumberEntity):
-    _attr_should_poll = False
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self._config_entry = config_entry
-        self._attr_unique_id = f"{config_entry.entry_id}_{ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER}"
-        self._attr_name = f"{DEFAULT_NAME} Solenergi Buffer"
-        self._attr_native_min_value = MIN_SOLAR_BUFFER
-        self._attr_native_max_value = MAX_SOLAR_BUFFER
-        self._attr_native_step = SOLAR_BUFFER_STEP
-        self._attr_native_unit_of_measurement = "W"
-        self._attr_mode = NumberMode.BOX
-        self._attr_icon = "mdi:solar-power-variant-outline"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)}, name=DEFAULT_NAME, manufacturer="AllehJ Integrationer", model="Smart EV Charger Control", entry_type="service"
+        self.coordinator.register_internal_entity(
+            self._entity_suffix,
+            self.entity_id,
+            lambda: self._attr_native_value,
         )
-        self._attr_native_value: float | None = None
-        _LOGGER.info("%s initialiserad", self.name)
-
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        last_number_data = await self.async_get_last_number_data()
-        if last_number_data is not None and last_number_data.native_value is not None:
-            self._attr_native_value = last_number_data.native_value
-            _LOGGER.debug("Återställt värde för %s till: %s", self.unique_id, self._attr_native_value)
-        elif self._attr_native_value is None:
-            self._attr_native_value = DEFAULT_SOLAR_BUFFER
-            _LOGGER.debug("Inget sparat värde för %s, sätter till default: %s", self.unique_id, self._attr_native_value)
 
     async def async_set_native_value(self, value: float) -> None:
-        if value is None:
-            _LOGGER.warning("Försökte sätta None-värde för %s, ignorerar.", self.name)
-            return
-        if self._attr_native_min_value <= value <= self._attr_native_max_value:
-            self._attr_native_value = round(value / SOLAR_BUFFER_STEP) * SOLAR_BUFFER_STEP # Säkerställ att det är en jämn multipel av steget
-            self.async_write_ha_state()
-            _LOGGER.info("%s satt till: %s %s", self.name, self._attr_native_value, self._attr_native_unit_of_measurement)
-        else:
-            _LOGGER.warning("Ogiltigt värde för %s: %s. Tillåtet intervall: %s-%s.", self.name, value, self._attr_native_min_value, self._attr_native_max_value)
+        """Uppdaterar det numeriska värdet och triggar omedelbar koordinatoruppdatering.
 
-class MinSolarChargeCurrentNumberEntity(RestoreNumber, NumberEntity):
-    _attr_should_poll = False
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self._config_entry = config_entry
-        self._attr_unique_id = f"{config_entry.entry_id}_{ENTITY_ID_SUFFIX_MIN_SOLAR_CHARGE_CURRENT_A_NUMBER}"
-        self._attr_name = f"{DEFAULT_NAME} Minsta Laddström Solenergi"
-        self._attr_native_min_value = MIN_SOLAR_CURRENT_A
-        self._attr_native_max_value = MAX_SOLAR_CURRENT_A
-        self._attr_native_step = SOLAR_CURRENT_A_STEP
-        self._attr_native_unit_of_measurement = "A"
-        self._attr_mode = NumberMode.BOX
-        self._attr_icon = "mdi:current-ac"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)}, name=DEFAULT_NAME, manufacturer="AllehJ Integrationer", model="Smart EV Charger Control", entry_type="service"
+        Args:
+            value: Nytt värde satt av användare eller automation.
+        """
+        if not (self._attr_native_min_value <= value <= self._attr_native_max_value):
+            _LOGGER.warning(
+                "Ignorerar värde %s utanför tillåtet intervall [%s, %s] för %s.",
+                value,
+                self._attr_native_min_value,
+                self._attr_native_max_value,
+                self.entity_id,
+            )
+            return
+
+        if self._decimals > 0:
+            rounded = round(float(value), self._decimals)
+        else:
+            rounded = float(
+                round(value / self._attr_native_step) * self._attr_native_step
+            )
+
+        self._attr_native_value = rounded
+        self.async_write_ha_state()
+        _LOGGER.info(
+            "%s uppdaterad till %s %s.",
+            self.entity_id,
+            self._attr_native_value,
+            self._attr_native_unit_of_measurement,
         )
-        self._attr_native_value: float | None = None
-        _LOGGER.info("%s initialiserad", self.name)
+        await self.coordinator.async_wait_pending_refresh()
 
-    async def async_added_to_hass(self) -> None:
-        await super().async_added_to_hass()
-        last_number_data = await self.async_get_last_number_data()
-        if last_number_data is not None and last_number_data.native_value is not None:
-            self._attr_native_value = last_number_data.native_value
-            _LOGGER.debug("Återställt värde för %s till: %s", self.unique_id, self._attr_native_value)
-        elif self._attr_native_value is None:
-            self._attr_native_value = DEFAULT_MIN_SOLAR_CURRENT_A
-            _LOGGER.debug("Inget sparat värde för %s, sätter till default: %s", self.unique_id, self._attr_native_value)
 
-    async def async_set_native_value(self, value: float) -> None:
-        if value is None:
-            _LOGGER.warning("Försökte sätta None-värde för %s, ignorerar.", self.name)
-            return
-        if self._attr_native_min_value <= value <= self._attr_native_max_value:
-            self._attr_native_value = round(value / SOLAR_CURRENT_A_STEP) * SOLAR_CURRENT_A_STEP
-            self.async_write_ha_state()
-            _LOGGER.info("%s satt till: %s %s", self.name, self._attr_native_value, self._attr_native_unit_of_measurement)
-        else:
-            _LOGGER.warning("Ogiltigt värde för %s: %s. Tillåtet intervall: %s-%s A.", self.name, value, self._attr_native_min_value, self._attr_native_max_value)
+class MaxPriceNumberEntity(SmartChargingBaseNumber):
+    """Nummer-entitet för högsta tillåtna elpris i SEK/kWh (stödjer 0,00 och minuspriser)."""
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar entiteten för Max elpris."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_MAX_PRICE_NUMBER,
+            min_value=MIN_MAX_PRICE_SEK,
+            max_value=MAX_MAX_PRICE_SEK,
+            step=STEP_MAX_PRICE_SEK,
+            default_value=DEFAULT_MAX_PRICE_SEK,
+            unit="SEK/kWh",
+            icon="mdi:cash-lock",
+            decimals=2,
+        )
+
+
+class SolarSurplusBufferNumberEntity(SmartChargingBaseNumber):
+    """Villkorad nummer-entitet för solenergibuffert i Watt."""
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar entiteten för Solenergibuffert."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER,
+            min_value=MIN_SOLAR_BUFFER_W,
+            max_value=MAX_SOLAR_BUFFER_W,
+            step=STEP_SOLAR_BUFFER_W,
+            default_value=DEFAULT_SOLAR_BUFFER_W,
+            unit=UnitOfPower.WATT,
+            icon="mdi:solar-power-variant-outline",
+            decimals=0,
+            device_class=NumberDeviceClass.POWER,
+        )
+
+
+class MinSolarChargeCurrentNumberEntity(SmartChargingBaseNumber):
+    """Villkorad nummer-entitet för lägsta laddström i Ampere vid solenergiladdning."""
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar entiteten för Minsta laddström solenergi."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_MIN_SOLAR_CHARGE_CURRENT_A_NUMBER,
+            min_value=MIN_SOLAR_CURRENT_A,
+            max_value=MAX_SOLAR_CURRENT_A,
+            step=STEP_SOLAR_CURRENT_A,
+            default_value=DEFAULT_MIN_SOLAR_CURRENT_A,
+            unit=UnitOfElectricCurrent.AMPERE,
+            icon="mdi:current-ac",
+            decimals=0,
+            device_class=NumberDeviceClass.CURRENT,
+        )
