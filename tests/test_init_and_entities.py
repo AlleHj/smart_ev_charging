@@ -180,7 +180,7 @@ async def test_runtime_data_device_info_conditional_solar_and_unload(
     device = devices[0]
     assert device.entry_type is DeviceEntryType.SERVICE
     assert device.manufacturer == "AlleHj"
-    assert device.sw_version == "1.0.0"
+    assert device.sw_version == INTEGRATION_VERSION
 
     # Aktivera sol-entiteter i options -> sol-entiteter skapas med redan sparade solfält!
     hass.config_entries.async_update_entry(
@@ -383,8 +383,10 @@ async def test_frontend_custom_card_registration_is_idempotent_and_preserves_cle
         static_cfgs = mock_http.async_register_static_paths.await_args[0][0]
         assert len(static_cfgs) == 1
         assert static_cfgs[0].url_path == FRONTEND_CARD_URL
-        mock_add_js.assert_called_once_with(
-            hass, f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}"
+        assert mock_add_js.call_count == 1
+        registered_js_url = mock_add_js.call_args[0][1]
+        assert registered_js_url.startswith(
+            f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}-"
         )
 
         # Vid omladdning av integrationen får varken rutten eller JS-modulen dubbelregistreras

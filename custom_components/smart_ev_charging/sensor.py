@@ -145,6 +145,8 @@ class ChargingStatusReasonSensor(SmartEVChargingCoordinatorEntity, SensorEntity)
             "selected_quarters": data.get("selected_quarters", []),
             "selected_quarters_count": data.get("selected_quarters_count", 0),
             "price_chart_quarters": data.get("price_chart_quarters", []),
+            "solar_entities_enabled": data.get("solar_entities_enabled", False),
+            "internal_entity_ids": data.get("internal_entity_ids", {}),
         }
 
 

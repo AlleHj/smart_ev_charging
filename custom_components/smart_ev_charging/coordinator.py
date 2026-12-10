@@ -666,6 +666,40 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if resolved_id:
                     self._internal_entity_ids[suffix] = resolved_id
 
+    def _get_all_registered_entity_ids(self) -> dict[str, str | None]:
+        """Returnerar exakta registrerade entity_id för integrationens samtliga egna entiteter.
+
+        Gör att det inbyggda Lovelace-kortet alltid hittar rätt entitet oavsett språk (svenska
+        eller engelska entity_id) eller om användaren döpt om entiteten i Home Assistant.
+        """
+        ent_reg = er.async_get(self.hass)
+        mapping_specs: tuple[tuple[str, str, str], ...] = (
+            ("smart_switch", "switch", ENTITY_ID_SUFFIX_SMART_ENABLE_SWITCH),
+            ("boost_switch", "switch", ENTITY_ID_SUFFIX_BOOST_CHARGE_SWITCH),
+            ("optimize_switch", "switch", ENTITY_ID_SUFFIX_OPTIMIZE_QUARTERS_SWITCH),
+            ("solar_switch", "switch", ENTITY_ID_SUFFIX_ENABLE_SOLAR_CHARGING_SWITCH),
+            ("max_price", "number", ENTITY_ID_SUFFIX_MAX_PRICE_NUMBER),
+            ("solar_buffer", "number", ENTITY_ID_SUFFIX_SOLAR_BUFFER_NUMBER),
+            (
+                "min_solar_current",
+                "number",
+                ENTITY_ID_SUFFIX_MIN_SOLAR_CHARGE_CURRENT_A_NUMBER,
+            ),
+            ("max_duration", "select", ENTITY_ID_SUFFIX_MAX_CHARGE_DURATION_SELECT),
+            ("ready_by", "select", ENTITY_ID_SUFFIX_READY_BY_TIME_SELECT),
+        )
+        result: dict[str, str | None] = {}
+        for card_key, domain_name, suffix in mapping_specs:
+            resolved = self._internal_entity_ids.get(
+                suffix
+            ) or ent_reg.async_get_entity_id(
+                domain_name,
+                DOMAIN,
+                f"{self.entry.entry_id}_{suffix}",
+            )
+            result[card_key] = resolved
+        return result
+
     def _resolve_sibling_spot_sensor_id(self) -> str | None:
         """Hittar syskonsensorn för rent spotpris i Elpris Kvart när en påslagssensor är vald.
 
@@ -3030,6 +3064,8 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "selected_quarters": selected_quarters,
             "selected_quarters_count": selected_quarters_count,
             "price_chart_quarters": price_chart_quarters,
+            "solar_entities_enabled": self.are_solar_entities_enabled,
+            "internal_entity_ids": self._get_all_registered_entity_ids(),
             "session_cost_sek": round(self._accumulated_session_cost_sek, 2),
             "accumulated_cost_sek": round(self._accumulated_session_cost_sek, 6),
             "session_energy_kwh": round(self._accumulated_session_energy_kwh, 3),
