@@ -145,10 +145,11 @@ Vid varje händelse utvärderar `SmartEVChargingCoordinator` tillstånden i denn
 Integrationen levereras med ett **inbyggt, skräddarsytt Lovelace Custom Card** (`custom:smart-ev-charging-card`) som registreras automatiskt i Home Assistant vid uppstart – du behöver **inte** installera några extra kort via HACS eller lägga till resurs-URL:er manuellt!
 
 * **Automatisk entitetsupptäckt:** Kortet hittar själv alla dina `smart_ev_charging`-entiteter (även om du döpt om dem).
-* **Visa/göm knappar och sektioner via kod (`show_*`):** Varje knapp, sifferruta och inställningsrad kan slås på eller av med `true` / `false` direkt i kortets YAML-kod.
-* **Smart auto-döljning (`auto_hide: true`):** Döljer automatiskt solknappar när solenergi är avstängt i integrationens inställningar, samt *Färdig senast* och *Utvalda kvartar* när *Billigaste kvartar* är AV.
+* **Inbyggd kvartsprisgraf, svenska Easee-statusar & SoC-mål:** Visar kommande kvartar med streckad pristakslinje och markerade utvalda laddkvartar, svensk laddarstatus, klickbar `SoC % → Mål %`, kostnad, tid, veckoschema (öppnar schemaredigeraren direkt vid tryck) och laddboxens huvudbrytare.
+* **Visa/göm knappar och sektioner både i kod (`show_*`) och i visuell editor:** Varje knapp (inklusive *Aktivera Smart laddning*, *Aktivera solenergiladdning*, *Ladda nu (Boost)*, *Billigaste kvartar*, *Laddningstider schema* och *Huvudbrytare*), graf, sifferruta och inställningsrad kan slås på/av med `true` / `false` i YAML **eller** via kryssrutor när du trycker på pennan (*Redigera kort*) i Home Assistant.
+* **Smart auto-döljning (`auto_hide: true`):** Döljer automatiskt solknappar när solenergi är avstängt i integrationens inställningar, samt *Färdig senast* och *Utvalda kvartar* när *Billigaste kvartar* är AV (och visar alltid en röd varningsknapp om laddboxens huvudbrytare råkat stängas av).
 
-Lägg till ett **Manuellt kort** på din dashboard och klistra in:
+Välj **Avancerad Elbilsladdning** i kortväljaren (eller lägg till ett **Manuellt kort**) och använd:
 
 ```yaml
 type: custom:smart-ev-charging-card
@@ -157,10 +158,11 @@ auto_hide: true
 compact: false
 price_step: 0.10
 
-# Visa / göm informationspaneler (true / false)
+# Visa / göm informationspaneler & prisgraf (true / false)
 show_header: true
 show_soc: true
 show_status_banner: true
+show_price_chart: true
 show_metrics: true
 show_price: true
 show_cost: true
@@ -174,6 +176,8 @@ show_smart_button: true
 show_boost_button: true
 show_optimize_button: true
 show_solar_button: true
+show_schedule_button: true
+show_main_switch_button: false
 
 # Visa / göm reglage i kortet (true / false)
 show_settings: true

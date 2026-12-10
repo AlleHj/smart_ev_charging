@@ -111,10 +111,24 @@ class ChargingStatusReasonSensor(SmartEVChargingCoordinatorEntity, SensorEntity)
         return {
             "current_price_sek": data.get("current_price_sek"),
             "max_price_sek": data.get("max_price_sek"),
+            "price_entity_id": data.get("price_entity_id"),
+            "status_entity_id": data.get("status_entity_id"),
+            "charger_enabled_switch_id": data.get("charger_enabled_switch_id"),
+            "charger_main_switch_on": data.get("charger_main_switch_on", True),
             "charger_status": data.get("charger_status"),
             "target_current_a": data.get("target_current_a", 0),
+            "hw_max_amps": data.get("hw_max_amps"),
+            "dynamic_current_a": data.get("dynamic_current_a"),
+            "time_schedule_entity_id": data.get("time_schedule_entity_id"),
+            "time_schedule_active": data.get("time_schedule_active", True),
+            "solar_schedule_entity_id": data.get("solar_schedule_entity_id"),
+            "solar_schedule_active": data.get("solar_schedule_active", True),
+            "solar_production_w": data.get("solar_production_w"),
+            "house_power_w": data.get("house_power_w"),
+            "ev_soc_entity_id": data.get("ev_soc_entity_id"),
             "ev_soc_percent": data.get("ev_soc_percent"),
             "ev_soc_available": data.get("ev_soc_available", False),
+            "target_soc_limit": data.get("target_soc_limit"),
             "charged_minutes": data.get("charged_minutes", 0.0),
             "remaining_minutes": data.get("remaining_minutes"),
             "max_duration_option": data.get(
@@ -130,6 +144,7 @@ class ChargingStatusReasonSensor(SmartEVChargingCoordinatorEntity, SensorEntity)
             "is_paused_mid_session": data.get("is_paused_mid_session", False),
             "selected_quarters": data.get("selected_quarters", []),
             "selected_quarters_count": data.get("selected_quarters_count", 0),
+            "price_chart_quarters": data.get("price_chart_quarters", []),
         }
 
 

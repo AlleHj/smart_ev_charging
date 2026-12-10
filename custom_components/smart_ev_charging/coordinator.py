@@ -152,6 +152,7 @@ class PriceTimeEvaluation:
     selected_quarters: list[str]
     selected_quarters_count: int
     optimization_deadline_utc: datetime | None = None
+    selected_start_utcs: frozenset[datetime] = frozenset()
 
 
 def format_sek_sv(value: float) -> str:
@@ -2030,6 +2031,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     selected_quarters=selected_quarters_formatted,
                     selected_quarters_count=selected_count,
                     optimization_deadline_utc=effective_deadline_utc,
+                    selected_start_utcs=frozenset(selected_starts),
                 )
 
             if has_published_forecast:
@@ -2065,6 +2067,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 selected_quarters=selected_quarters_formatted,
                 selected_quarters_count=selected_count,
                 optimization_deadline_utc=effective_deadline_utc,
+                selected_start_utcs=frozenset(selected_starts),
             )
 
         # 2. Stenhårt pristak: ladda ALDRIG om aktuellt elpris överstiger Max elpris!
@@ -2106,6 +2109,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     selected_quarters=selected_quarters_formatted,
                     selected_quarters_count=selected_count,
                     optimization_deadline_utc=effective_deadline_utc,
+                    selected_start_utcs=frozenset(selected_starts),
                 )
 
             if has_published_forecast:
@@ -2141,6 +2145,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 selected_quarters=selected_quarters_formatted,
                 selected_quarters_count=selected_count,
                 optimization_deadline_utc=effective_deadline_utc,
+                selected_start_utcs=frozenset(selected_starts),
             )
 
         # 3. Kvartsoptimering aktiv (och pris <= pristak samt tidsschema PÅ)
@@ -2164,6 +2169,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     selected_quarters=selected_quarters_formatted,
                     selected_quarters_count=selected_count,
                     optimization_deadline_utc=effective_deadline_utc,
+                    selected_start_utcs=frozenset(selected_starts),
                 )
 
             if next_target is not None:
@@ -2191,6 +2197,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     selected_quarters=selected_quarters_formatted,
                     selected_quarters_count=selected_count,
                     optimization_deadline_utc=effective_deadline_utc,
+                    selected_start_utcs=frozenset(selected_starts),
                 )
 
             return PriceTimeEvaluation(
@@ -2229,6 +2236,74 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             selected_quarters=[],
             selected_quarters_count=0,
         )
+
+    def _build_price_chart_quarters(
+        self,
+        *,
+        now: datetime,
+        price_periods: list[PricePeriod],
+        max_accepted_price_kr: float | None,
+        schedule_ranges: dict[int, list[tuple[int, int]]] | None,
+        cheapest_quarters_active: bool,
+        selected_start_utcs: frozenset[datetime],
+        max_bars: int = 56,
+    ) -> list[dict[str, Any]]:
+        """Bygger kompakt stapeldata för kommande kvartar (upp till 14 timmar) till dashboard-kortets prisgraf.
+
+        Args:
+            now: Aktuell UTC-tidpunkt.
+            price_periods: Publicerade kvartspriser i UTC.
+            max_accepted_price_kr: Aktuellt pristak i SEK/kWh eller None.
+            schedule_ranges: Godkända tidsfönster per veckodag eller None.
+            cheapest_quarters_active: True om kvartsoptimering har en aktiv plan.
+            selected_start_utcs: Starttider i UTC för utvalda billigaste kvartar.
+            max_bars: Maximalt antal kvartar att skicka (standard 56 st = 14 h).
+
+        Returns:
+            Lista med kompakta uppslagsverk per kvart.
+        """
+        upcoming = [p for p in price_periods if p.period_end > now][:max_bars]
+        if not upcoming:
+            return []
+
+        local_today = dt_util.as_local(now).date()
+        bars: list[dict[str, Any]] = []
+        for period in upcoming:
+            local_start = dt_util.as_local(period.period_start)
+            local_end = dt_util.as_local(period.period_end)
+            day_diff = (local_start.date() - local_today).days
+            if day_diff == 0:
+                day_label = "Idag"
+            elif day_diff == 1:
+                day_label = "Imorgon"
+            else:
+                day_label = f"{local_start:%Y-%m-%d}"
+
+            allowed_by_sched = self._is_period_allowed_by_schedule(
+                period, schedule_ranges
+            )
+            within_cap = (
+                max_accepted_price_kr is not None
+                and period.price_sek <= max_accepted_price_kr
+            )
+            is_selected = (
+                period.period_start in selected_start_utcs
+                if cheapest_quarters_active
+                else False
+            )
+            bars.append(
+                {
+                    "t": f"{local_start:%H:%M}",
+                    "end": f"{local_end:%H:%M}",
+                    "day": day_label,
+                    "p": round(period.price_sek, 3),
+                    "sel": is_selected,
+                    "ok": bool(allowed_by_sched and within_cap),
+                    "sch": allowed_by_sched,
+                    "now": period.period_start <= now < period.period_end,
+                }
+            )
+        return bars
 
     def _evaluate_solar_mode(self, hw_max_amps: int) -> tuple[bool, int, str]:
         """Beräknar tillgänglig solenergiladdström i heltals-Ampere.
@@ -2605,37 +2680,66 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         ready_by_time = parse_ready_by_time_option(ready_by_option)
 
-        # Läs kvartspriser och scheman (när Smart laddning är PÅ så att prognos alltid finns)
-        price_periods = self._parse_price_periods(price_state) if smart_enabled else []
+        # Läs kvartspriser (alltid så att kortets prisgraf fungerar även i viloläge) och scheman
+        price_periods = self._parse_price_periods(price_state)
 
         time_schedule_id = self.config.get(CONF_TIME_SCHEDULE_ENTITY)
-        time_schedule_active = (
-            self.hass.states.is_state(time_schedule_id.strip(), STATE_ON)
+        cleaned_time_schedule_id = (
+            time_schedule_id.strip()
             if isinstance(time_schedule_id, str) and time_schedule_id.strip()
+            else None
+        )
+        time_schedule_active = (
+            self.hass.states.is_state(cleaned_time_schedule_id, STATE_ON)
+            if cleaned_time_schedule_id is not None
             else True
         )
-        schedule_ranges = (
-            await self._async_get_allowed_schedule_ranges(time_schedule_id)
-            if smart_enabled
-            else None
+        schedule_ranges = await self._async_get_allowed_schedule_ranges(
+            cleaned_time_schedule_id
         )
 
         solar_schedule_id = self.config.get(CONF_SOLAR_SCHEDULE_ENTITY)
-        solar_schedule_active = (
-            self.hass.states.is_state(solar_schedule_id.strip(), STATE_ON)
+        cleaned_solar_schedule_id = (
+            solar_schedule_id.strip()
             if isinstance(solar_schedule_id, str) and solar_schedule_id.strip()
+            else None
+        )
+        solar_schedule_active = (
+            self.hass.states.is_state(cleaned_solar_schedule_id, STATE_ON)
+            if cleaned_solar_schedule_id is not None
             else True
         )
 
         hw_max_amps = self._determine_hw_max_amps(status_state)
+        dyn_sensor_raw = self.config.get(CONF_CHARGER_DYNAMIC_CURRENT_SENSOR)
+        dynamic_current_a: int | None = None
+        if isinstance(dyn_sensor_raw, str) and dyn_sensor_raw.strip():
+            dyn_val, dyn_ok = self._get_external_float(dyn_sensor_raw.strip())
+            if dyn_ok and dyn_val is not None:
+                dynamic_current_a = round(dyn_val)
+
+        solar_prod_w: int | None = None
+        house_pwr_w: int | None = None
+        if self.are_solar_entities_enabled:
+            raw_sol_w, _ = self._get_power_watts(CONF_SOLAR_PRODUCTION_SENSOR)
+            if raw_sol_w is not None:
+                solar_prod_w = round(raw_sol_w)
+            raw_house_w, _ = self._get_power_watts(CONF_HOUSE_POWER_SENSOR)
+            if raw_house_w is not None:
+                house_pwr_w = round(raw_house_w)
 
         soc_sensor_id = self.config.get(CONF_EV_SOC_SENSOR)
-        soc_configured = bool(isinstance(soc_sensor_id, str) and soc_sensor_id.strip())
+        cleaned_soc_sensor_id = (
+            soc_sensor_id.strip()
+            if isinstance(soc_sensor_id, str) and soc_sensor_id.strip()
+            else None
+        )
+        soc_configured = cleaned_soc_sensor_id is not None
         ev_soc_percent: float | None = None
         ev_soc_available = False
-        if soc_configured and isinstance(soc_sensor_id, str):
+        if cleaned_soc_sensor_id is not None:
             ev_soc_percent, ev_soc_available = self._get_external_float(
-                soc_sensor_id.strip()
+                cleaned_soc_sensor_id
             )
 
         raw_target_soc = self.config.get(CONF_TARGET_SOC_LIMIT)
@@ -2663,6 +2767,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         is_paused_mid_session = False
         selected_quarters: list[str] = []
         selected_quarters_count = 0
+        selected_start_utcs: frozenset[datetime] = frozenset()
         optimization_deadline_iso: str | None = None
         has_charged = self._accumulated_charge_seconds >= 30.0
 
@@ -2735,6 +2840,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 will_start_or_resume = price_eval.will_start_or_resume
                 selected_quarters = price_eval.selected_quarters
                 selected_quarters_count = price_eval.selected_quarters_count
+                selected_start_utcs = price_eval.selected_start_utcs
                 planned_charging_start = price_eval.planned_start_summary
                 if price_eval.optimization_deadline_utc is not None:
                     optimization_deadline_iso = dt_util.as_local(
@@ -2848,6 +2954,31 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
 
+        price_chart_quarters = self._build_price_chart_quarters(
+            now=now,
+            price_periods=price_periods,
+            max_accepted_price_kr=max_accepted_price_kr,
+            schedule_ranges=schedule_ranges,
+            cheapest_quarters_active=cheapest_quarters_active,
+            selected_start_utcs=selected_start_utcs,
+        )
+        raw_price_id = self.config.get(CONF_PRICE_SENSOR)
+        cleaned_price_id = (
+            raw_price_id.strip()
+            if isinstance(raw_price_id, str) and raw_price_id.strip()
+            else None
+        )
+        cleaned_status_id = (
+            status_sensor_id.strip()
+            if isinstance(status_sensor_id, str) and status_sensor_id.strip()
+            else None
+        )
+        cleaned_main_switch_id = (
+            main_switch_id.strip()
+            if isinstance(main_switch_id, str) and main_switch_id.strip()
+            else None
+        )
+
         return {
             "active_control_mode": self.active_control_mode,
             "should_charge_reason": reason,
@@ -2859,10 +2990,24 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if max_accepted_price_kr is not None
                 else None
             ),
+            "price_entity_id": cleaned_price_id,
+            "status_entity_id": cleaned_status_id,
+            "charger_enabled_switch_id": cleaned_main_switch_id,
+            "charger_main_switch_on": self.charger_main_switch_state,
             "charger_status": charger_status,
             "target_current_a": self.target_charge_current_a,
+            "hw_max_amps": hw_max_amps,
+            "dynamic_current_a": dynamic_current_a,
+            "time_schedule_entity_id": cleaned_time_schedule_id,
+            "time_schedule_active": time_schedule_active,
+            "solar_schedule_entity_id": cleaned_solar_schedule_id,
+            "solar_schedule_active": solar_schedule_active,
+            "solar_production_w": solar_prod_w,
+            "house_power_w": house_pwr_w,
+            "ev_soc_entity_id": cleaned_soc_sensor_id,
             "ev_soc_percent": ev_soc_percent,
             "ev_soc_available": ev_soc_available,
+            "target_soc_limit": target_soc_limit,
             "accumulated_seconds": round(self._accumulated_charge_seconds),
             "charged_minutes": charged_minutes,
             "formatted_duration": format_duration_sv(self._accumulated_charge_seconds),
@@ -2884,6 +3029,7 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "is_paused_mid_session": is_paused_mid_session,
             "selected_quarters": selected_quarters,
             "selected_quarters_count": selected_quarters_count,
+            "price_chart_quarters": price_chart_quarters,
             "session_cost_sek": round(self._accumulated_session_cost_sek, 2),
             "accumulated_cost_sek": round(self._accumulated_session_cost_sek, 6),
             "session_energy_kwh": round(self._accumulated_session_energy_kwh, 3),

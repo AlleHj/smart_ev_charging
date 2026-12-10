@@ -55,18 +55,24 @@ def test_non_production_files_removed_from_component() -> None:
     assert card_js_path.is_file()
     js_source = card_js_path.read_text(encoding="utf-8")
     assert 'customElements.define("smart-ev-charging-card"' in js_source
-    for flag in (
+    assert 'customElements.define("smart-ev-charging-card-editor"' in js_source
+    for expected_token in (
         "auto_hide",
+        "show_price_chart",
         "show_smart_button",
         "show_boost_button",
         "show_optimize_button",
         "show_solar_button",
+        "show_schedule_button",
+        "show_main_switch_button",
         "show_cost",
         "show_last_cost",
         "show_selected_quarters",
         "show_ready_by",
+        "Aktivera Smart laddning",
+        "Aktivera solenergiladdning",
     ):
-        assert flag in js_source
+        assert expected_token in js_source
 
     yaml_template_path = PROJECT_ROOT / "docs" / "DASHBOARD_CARD.yaml"
     assert yaml_template_path.is_file()

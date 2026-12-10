@@ -217,6 +217,20 @@ async def test_sek_price_attributes_schedules_offline_and_solar_without_house(
     )
     await hass.async_block_till_done()
     assert hass.states.is_state(mode_sens, CONTROL_MODE_PRICE_TIME)
+    reason_chart_state = hass.states.get(reason_sens)
+    assert reason_chart_state is not None
+    chart_bars = reason_chart_state.attributes["price_chart_quarters"]
+    assert isinstance(chart_bars, list) and len(chart_bars) == 2
+    assert chart_bars[0]["p"] == 0.85
+    assert chart_bars[1]["day"] == "Imorgon"
+    assert (
+        reason_chart_state.attributes["time_schedule_entity_id"]
+        == "schedule.smart_sched"
+    )
+    assert (
+        reason_chart_state.attributes["charger_enabled_switch_id"]
+        == "switch.easee_enabled"
+    )
 
     # Verifiera nollställning även vid övergång FRÅN disconnected TILL charging
     entry.runtime_data.coordinator._accumulated_charge_seconds = 900.0
