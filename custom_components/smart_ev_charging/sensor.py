@@ -1,121 +1,416 @@
-# File version: 2025-06-05 0.2.0
-import logging
+# Version: 2026-12-10 - Sensorplattform med Laddningskostnad och Senaste laddningskostnad i realtid
+"""Sensor-entiteter för Avancerad Elbilsladdning (smart_ev_charging)."""
 
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_UNKNOWN
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from __future__ import annotations
 
-# import homeassistant.util.dt as dt_util # Behövs inte längre här
-from .const import (
-    DEFAULT_NAME,
-    DOMAIN,
-    # ENTITY_ID_SUFFIX_SESSION_ENERGY_SENSOR, # Borttagen
-    # ENTITY_ID_SUFFIX_SESSION_COST_SENSOR, # Borttagen
-    ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR,
+from typing import Any
+
+from homeassistant.components.sensor import (
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
 )
-from .coordinator import SmartEVChargingCoordinator
+from homeassistant.const import UnitOfTime
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-_LOGGER = logging.getLogger(f"custom_components.{DOMAIN}")
+from . import SmartEVChargingConfigEntry
+from .const import (
+    CONTROL_MODE_MANUAL,
+    DURATION_OPTION_UNLIMITED,
+    ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR,
+    ENTITY_ID_SUFFIX_CHARGED_DURATION_SENSOR,
+    ENTITY_ID_SUFFIX_LAST_SESSION_COST_SENSOR,
+    ENTITY_ID_SUFFIX_PLANNED_START_SENSOR,
+    ENTITY_ID_SUFFIX_SESSION_COST_SENSOR,
+    ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR,
+)
+from .coordinator import SmartEVChargingCoordinator, format_duration_sv
+from .entity import SmartEVChargingCoordinatorEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: SmartEVChargingConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Konfigurerar sensorplattformen för Smart EV Charging."""
-    _LOGGER.debug("SENSOR PLATFORM: async_setup_entry startar.")
-    coordinator_data = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
-    coordinator: SmartEVChargingCoordinator | None = coordinator_data.get("coordinator")
+    """Sätter upp sensorplattformen för en konfigurationspost.
 
-    if not coordinator:
-        _LOGGER.error(
-            "Koordinatorn är inte tillgänglig för sensor-setup! Detta bör inte hända."
-        )
-        return
+    Args:
+        hass: Home Assistant-instansen.
+        entry: Aktuell konfigurationspost med runtime_data.
+        async_add_entities: Callback för att registrera entiteter.
+    """
+    del hass
+    coordinator = entry.runtime_data.coordinator
+    async_add_entities(
+        [
+            ActiveControlModeSensor(coordinator, entry.entry_id),
+            ChargingStatusReasonSensor(coordinator, entry.entry_id),
+            PlannedChargingStartSensor(coordinator, entry.entry_id),
+            ChargedDurationSensor(coordinator, entry.entry_id),
+            SessionChargingCostSensor(coordinator, entry.entry_id),
+            LastSessionChargingCostSensor(coordinator, entry.entry_id),
+        ]
+    )
 
-    entities_to_add = [
-        ActiveControlModeSensor(config_entry, coordinator),
-        # SessionEnergySensor och SessionCostSensor tas bort
-    ]
-    async_add_entities(entities_to_add)
-    _LOGGER.debug("SENSOR PLATFORM: %s entiteter tillagda.", len(entities_to_add))
 
+class ActiveControlModeSensor(SmartEVChargingCoordinatorEntity, SensorEntity):
+    """Sensor som visar aktuellt styrningsläge ('PRIS_TID', 'SOLENERGI', 'BOOST' eller 'AV')."""
 
-class SmartChargingBaseSensor(
-    CoordinatorEntity[SmartEVChargingCoordinator], SensorEntity
-):
-    """Basklass för sensorer i Smart EV Charging."""
+    _attr_icon = "mdi:robot-happy-outline"
 
-    def __init__(
-        self,
-        config_entry: ConfigEntry,
-        coordinator: SmartEVChargingCoordinator,
-        entity_suffix: str,
-    ) -> None:
-        """Initialisera bassensorn."""
-        super().__init__(coordinator)
-        self._config_entry = config_entry
-        self._attr_unique_id = f"{config_entry.entry_id}_{entity_suffix}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)},
-            name=DEFAULT_NAME,
-            manufacturer="Custom Component",
-            model="Smart EV Charging",
-            entry_type="service",  # DeviceEntryType.SERVICE är korrekt enum, men sträng accepteras.
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar sensorn för aktivt styrningsläge."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR,
         )
 
     @property
-    def available(self) -> bool:
-        """Returnerar true om koordinatorn är tillgänglig och har data."""
-        return (
-            super().available
-            and self.coordinator.last_update_success
-            and self.coordinator.data is not None
-        )
-
-
-# Klasserna SessionEnergySensor och SessionCostSensor tas bort helt.
-
-
-class ActiveControlModeSensor(SmartChargingBaseSensor):
-    """Sensor som visar det aktiva styrningsläget."""
-
-    _attr_icon = "mdi:robot-happy-outline"  # Eller mdi:auto-mode
-
-    def __init__(
-        self, config_entry: ConfigEntry, coordinator: SmartEVChargingCoordinator
-    ) -> None:
-        """Initialisera sensorn för aktivt styrningsläge."""
-        super().__init__(
-            config_entry, coordinator, ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR
-        )
-        self._attr_name = f"{DEFAULT_NAME} Aktivt Styrningsläge"
-        self._attr_native_value: str = STATE_UNKNOWN  # Initialt värde
-        _LOGGER.info("%s initialiserad", self.name)
-        # Uppdatera initialt värde vid start
-        self._handle_coordinator_update()
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Hanterar datauppdateringar från koordinatorn."""
+    def native_value(self) -> str:
+        """Returnerar det aktiva styrningsläget från koordinatorn."""
         if self.coordinator.data:
-            new_value = str(
-                self.coordinator.data.get("active_control_mode", STATE_UNKNOWN)
+            return str(
+                self.coordinator.data.get("active_control_mode", CONTROL_MODE_MANUAL)
             )
-            if self._attr_native_value != new_value:
-                self._attr_native_value = new_value
-                _LOGGER.debug("%s uppdaterad: Värde=%s", self.name, new_value)
-                if self.hass:  # Säkerställ att hass är tillgängligt (ska vara det efter added_to_hass)
-                    self.async_write_ha_state()
-        elif (
-            self._attr_native_value != STATE_UNKNOWN
-        ):  # Om data saknas, sätt till okänd
-            self._attr_native_value = STATE_UNKNOWN
-            _LOGGER.debug("%s uppdaterad: Data saknas, Värde=Okänd", self.name)
-            if self.hass:
-                self.async_write_ha_state()
+        return CONTROL_MODE_MANUAL
+
+
+class ChargingStatusReasonSensor(SmartEVChargingCoordinatorEntity, SensorEntity):
+    """Sensor som i klartext på svenska förklarar aktuellt laddningsbeslut och exponerar diagnostik."""
+
+    _attr_icon = "mdi:information-outline"
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar sensorn för laddningsbeslut och statusorsak."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> str:
+        """Returnerar aktuell beslutsorsak på svenska (max 255 tecken)."""
+        if self.coordinator.data:
+            return str(
+                self.coordinator.data.get(
+                    "should_charge_reason",
+                    "Inaktiv: Ingen automatisk styrning aktiverad",
+                )
+            )[:255]
+        return "Inaktiv: Ingen automatisk styrning aktiverad"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Returnerar detaljerade attribut kring pris, ström, SoC, laddtid och kvartsoptimering."""
+        data = self.coordinator.data or {}
+        return {
+            "current_price_sek": data.get("current_price_sek"),
+            "max_price_sek": data.get("max_price_sek"),
+            "charger_status": data.get("charger_status"),
+            "target_current_a": data.get("target_current_a", 0),
+            "ev_soc_percent": data.get("ev_soc_percent"),
+            "ev_soc_available": data.get("ev_soc_available", False),
+            "charged_minutes": data.get("charged_minutes", 0.0),
+            "remaining_minutes": data.get("remaining_minutes"),
+            "max_duration_option": data.get(
+                "max_duration_option", DURATION_OPTION_UNLIMITED
+            ),
+            "ready_by_option": data.get("ready_by_option"),
+            "optimization_deadline": data.get("optimization_deadline"),
+            "cheapest_quarters_active": data.get("cheapest_quarters_active", False),
+            "next_planned_quarter": data.get("next_planned_quarter"),
+            "planned_charging_start": data.get("planned_charging_start"),
+            "planned_start_price_sek": data.get("planned_start_price_sek"),
+            "will_start_or_resume": data.get("will_start_or_resume", False),
+            "is_paused_mid_session": data.get("is_paused_mid_session", False),
+            "selected_quarters": data.get("selected_quarters", []),
+            "selected_quarters_count": data.get("selected_quarters_count", 0),
+        }
+
+
+class PlannedChargingStartSensor(SmartEVChargingCoordinatorEntity, SensorEntity):
+    """Sensor som tydligt visar när laddningen beräknas starta, när en paus väntas upphöra eller om ingen tid accepteras."""
+
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar sensorn för planerad laddstart och återupptagning."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_PLANNED_START_SENSOR,
+        )
+
+    @property
+    def native_value(self) -> str:
+        """Returnerar aktuell prognostext på svenska för start eller återupptagning."""
+        if self.coordinator.data:
+            return str(
+                self.coordinator.data.get(
+                    "planned_charging_start",
+                    "Ingen automatisk styrning aktiv",
+                )
+            )[:255]
+        return "Ingen automatisk styrning aktiv"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Returnerar tidsstämpel, pris och statusflaggor för planerad start/fortsättning."""
+        data = self.coordinator.data or {}
+        return {
+            "planned_start_iso": data.get("next_planned_quarter"),
+            "planned_start_price_sek": data.get("planned_start_price_sek"),
+            "will_start_or_resume": data.get("will_start_or_resume", False),
+            "is_paused_mid_session": data.get("is_paused_mid_session", False),
+            "cheapest_quarters_active": data.get("cheapest_quarters_active", False),
+            "ready_by_option": data.get("ready_by_option"),
+            "optimization_deadline": data.get("optimization_deadline"),
+            "selected_quarters": data.get("selected_quarters", []),
+            "selected_quarters_count": data.get("selected_quarters_count", 0),
+        }
+
+
+class ChargedDurationSensor(SmartEVChargingCoordinatorEntity, RestoreSensor):
+    """Återställningsbar sensor som visar ackumulerad faktisk aktiv laddtid i minuter."""
+
+    _attr_icon = "mdi:timer-sand"
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar tidräknarsensorn för aktiv laddtid."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_CHARGED_DURATION_SENSOR,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Återställer ackumulerad aktiv laddtid från tidigare körning vid HA-omstart."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        restored_seconds: float | None = None
+
+        if last_state is not None:
+            raw_acc = last_state.attributes.get("accumulated_seconds")
+            if raw_acc is not None:
+                try:
+                    restored_seconds = float(raw_acc)
+                except (TypeError, ValueError):
+                    restored_seconds = None
+
+        if restored_seconds is None:
+            last_sensor_data = await self.async_get_last_sensor_data()
+            if last_sensor_data is not None and isinstance(
+                last_sensor_data.native_value, (int, float, str)
+            ):
+                try:
+                    restored_seconds = float(last_sensor_data.native_value) * 60.0
+                except (TypeError, ValueError):
+                    restored_seconds = None
+
+        if restored_seconds is not None and restored_seconds > 0.0:
+            self.coordinator.restore_accumulated_charge_seconds(restored_seconds)
+
+    @property
+    def native_value(self) -> float:
+        """Returnerar ackumulerad aktiv laddtid i minuter."""
+        if self.coordinator.data and "charged_minutes" in self.coordinator.data:
+            return float(self.coordinator.data["charged_minutes"])
+        return round(self.coordinator.accumulated_charge_seconds / 60.0, 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Returnerar sekundvärde samt läsbara strängar för laddad och återstående tid."""
+        data = self.coordinator.data or {}
+        seconds = self.coordinator.accumulated_charge_seconds
+        return {
+            "accumulated_seconds": int(data.get("accumulated_seconds", round(seconds))),
+            "formatted_duration": data.get(
+                "formatted_duration", format_duration_sv(seconds)
+            ),
+            "max_duration_hours": data.get("max_duration_hours"),
+            "remaining_minutes": data.get("remaining_minutes"),
+            "remaining_formatted": data.get("remaining_formatted"),
+        }
+
+
+class SessionChargingCostSensor(SmartEVChargingCoordinatorEntity, RestoreSensor):
+    """Återställningsbar sensor som i realtid visar ackumulerad elkostnad i SEK för pågående laddning."""
+
+    _attr_icon = "mdi:currency-sek"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_native_unit_of_measurement = "SEK"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar kostnadssensorn för pågående laddning."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_SESSION_COST_SENSOR,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Återställer pågående sessions elkostnad och energi vid en omstart av Home Assistant."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        restored_cost: float | None = None
+        restored_kwh = 0.0
+
+        if last_state is not None:
+            raw_cost = last_state.attributes.get("accumulated_cost_sek")
+            if raw_cost is not None:
+                try:
+                    restored_cost = float(raw_cost)
+                except (TypeError, ValueError):
+                    restored_cost = None
+            raw_kwh = last_state.attributes.get("session_energy_kwh")
+            if raw_kwh is not None:
+                try:
+                    restored_kwh = float(raw_kwh)
+                except (TypeError, ValueError):
+                    restored_kwh = 0.0
+
+        if restored_cost is None:
+            last_sensor_data = await self.async_get_last_sensor_data()
+            if last_sensor_data is not None and isinstance(
+                last_sensor_data.native_value, (int, float, str)
+            ):
+                try:
+                    restored_cost = float(last_sensor_data.native_value)
+                except (TypeError, ValueError):
+                    restored_cost = None
+
+        if restored_cost is not None and (restored_cost != 0.0 or restored_kwh > 0.0):
+            self.coordinator.restore_session_cost_and_energy(
+                restored_cost, restored_kwh
+            )
+
+    @property
+    def native_value(self) -> float:
+        """Returnerar pågående laddnings ackumulerade elkostnad i SEK."""
+        if self.coordinator.data and "session_cost_sek" in self.coordinator.data:
+            return float(self.coordinator.data["session_cost_sek"])
+        return round(self.coordinator.accumulated_session_cost_sek, 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Returnerar förbrukad energi i kWh, snittpris, aktivt elpris och källentiteter."""
+        data = self.coordinator.data or {}
+        return {
+            "accumulated_cost_sek": data.get(
+                "accumulated_cost_sek",
+                round(self.coordinator.accumulated_session_cost_sek, 6),
+            ),
+            "session_energy_kwh": data.get(
+                "session_energy_kwh",
+                round(self.coordinator.accumulated_session_energy_kwh, 3),
+            ),
+            "average_price_sek_per_kwh": data.get("session_average_price_sek"),
+            "active_cost_price_sek_per_kwh": data.get("active_cost_price_sek"),
+            "cost_price_entity_id": data.get("cost_price_entity_id"),
+            "power_energy_entity_id": data.get("power_energy_entity_id"),
+            "cost_tracking_configured": data.get("cost_tracking_configured", False),
+        }
+
+
+class LastSessionChargingCostSensor(SmartEVChargingCoordinatorEntity, RestoreSensor):
+    """Återställningsbar sensor som sparar vad den senast avslutade laddningen kostade i SEK."""
+
+    _attr_icon = "mdi:receipt-text-clock-outline"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_native_unit_of_measurement = "SEK"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: SmartEVChargingCoordinator, entry_id: str) -> None:
+        """Initialiserar sensorn för senast avslutade laddningskostnad."""
+        super().__init__(
+            coordinator,
+            entry_id,
+            ENTITY_ID_SUFFIX_LAST_SESSION_COST_SENSOR,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Återställer sparad kostnad, energi och snittpris för föregående laddning vid HA-omstart."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        restored_cost: float | None = None
+        energy_kwh: float | None = None
+        avg_price: float | None = None
+        duration_str: str | None = None
+        ended_at: str | None = None
+
+        if last_state is not None:
+            raw_cost = last_state.attributes.get("last_session_cost_sek")
+            if raw_cost is not None:
+                try:
+                    restored_cost = float(raw_cost)
+                except (TypeError, ValueError):
+                    restored_cost = None
+            raw_kwh = last_state.attributes.get("energy_kwh")
+            if raw_kwh is not None:
+                try:
+                    energy_kwh = float(raw_kwh)
+                except (TypeError, ValueError):
+                    energy_kwh = None
+            raw_avg = last_state.attributes.get("average_price_sek_per_kwh")
+            if raw_avg is not None:
+                try:
+                    avg_price = float(raw_avg)
+                except (TypeError, ValueError):
+                    avg_price = None
+            raw_dur = last_state.attributes.get("charged_duration")
+            if isinstance(raw_dur, str):
+                duration_str = raw_dur
+            raw_end = last_state.attributes.get("ended_at")
+            if isinstance(raw_end, str):
+                ended_at = raw_end
+
+        if restored_cost is None:
+            last_sensor_data = await self.async_get_last_sensor_data()
+            if last_sensor_data is not None and isinstance(
+                last_sensor_data.native_value, (int, float, str)
+            ):
+                try:
+                    restored_cost = float(last_sensor_data.native_value)
+                except (TypeError, ValueError):
+                    restored_cost = None
+
+        if restored_cost is not None:
+            self.coordinator.restore_last_session_summary(
+                cost_sek=restored_cost,
+                energy_kwh=energy_kwh,
+                avg_price_sek=avg_price,
+                charged_duration=duration_str,
+                ended_at_iso=ended_at,
+            )
+
+    @property
+    def native_value(self) -> float | None:
+        """Returnerar slutkostnaden i SEK för den senast avslutade laddningen (eller None innan första)."""
+        if self.coordinator.data and "last_session_cost_sek" in self.coordinator.data:
+            val = self.coordinator.data["last_session_cost_sek"]
+            return float(val) if val is not None else None
+        raw = self.coordinator.last_session_cost_sek
+        return round(raw, 2) if raw is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Returnerar kWh, volymvägt snittpris, laddtid och avslutningstid för föregående laddning."""
+        data = self.coordinator.data or {}
+        return {
+            "last_session_cost_sek": data.get("last_session_raw_cost_sek"),
+            "energy_kwh": data.get("last_session_energy_kwh"),
+            "average_price_sek_per_kwh": data.get("last_session_average_price_sek"),
+            "charged_duration": data.get("last_session_duration_formatted"),
+            "ended_at": data.get("last_session_ended_at"),
+        }
