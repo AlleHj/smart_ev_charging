@@ -59,6 +59,27 @@ show_optimize_button: true      # Knapp: Billigaste kvartar (På/Av)
 show_schedule_button: true      # Knapp: Laddningstider schema (öppnar veckoschemat vid tryck!)
 show_main_switch_button: false  # Knapp: Huvudbrytare laddbox (visas ändå automatiskt som varning om AV!)
 
+# --- Ordning på VARJE ruta (standard visas; flytta rader fritt eller dra och släpp i redigeraren) ---
+layout_order:
+  - header
+  - banner
+  - chart
+  - tile_price
+  - tile_cost
+  - tile_duration
+  - tile_last_cost
+  - quarters
+  - mode_selector
+  - btn_boost
+  - btn_optimize
+  - btn_schedule
+  - btn_main_switch
+  - set_max_price
+  - set_max_duration
+  - set_ready_by
+  - set_solar_buffer
+  - set_solar_min
+
 # --- Visa / göm reglage & inställningar i kortet (true / false) ---
 show_settings: true             # Hela inställningsdelen längst ner
 show_max_price: true            # +/- reglage och inmatning för Max elpris (SEK/kWh)

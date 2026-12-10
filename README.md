@@ -189,6 +189,29 @@ show_max_price: true
 show_max_duration: true
 show_ready_by: true
 show_solar_settings: true
+
+# Ordning på VARJE ruta (standard = nedan). Flytta raderna fritt – en ruta kan läggas före
+# eller efter vilken annan ruta som helst. Du kan också dra och släppa i kortets visuella
+# redigerare. Saknade nycklar läggs till sist. Sammanhängande rutor av samma typ grupperas.
+layout_order:
+  - header
+  - banner
+  - chart
+  - tile_price
+  - tile_cost
+  - tile_duration
+  - tile_last_cost
+  - quarters
+  - mode_selector
+  - btn_boost
+  - btn_optimize
+  - btn_schedule
+  - btn_main_switch
+  - set_max_price
+  - set_max_duration
+  - set_ready_by
+  - set_solar_buffer
+  - set_solar_min
 ```
 
 > Vill du hellre använda en ren Lovelace YAML-mall byggd på 100 % av Home Assistants standardkort (`vertical-stack`, `markdown`, `tile`, `conditional`) ligger båda varianterna färdiga att kopiera i [`custom_components/smart_ev_charging/frontend/dashboard_card.yaml`](custom_components/smart_ev_charging/frontend/dashboard_card.yaml).

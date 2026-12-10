@@ -602,6 +602,39 @@ async def test_schedule_never_proposes_or_charges_forbidden_times_and_marks_char
     await hass.async_block_till_done()
 
 
+def test_card_supports_reorderable_sections_with_default_order() -> None:
+    """Verifierar att kortet har omordningsbara sektioner/rutor med nuvarande layout som standard."""
+    js = (COMPONENT_DIR / "frontend" / "smart-ev-charging-card.js").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        'const DEFAULT_LAYOUT_ORDER = [\n  "header",\n  "banner",\n  "chart",\n' in js
+    )
+    for key in (
+        "tile_price",
+        "tile_cost",
+        "tile_duration",
+        "tile_last_cost",
+        "quarters",
+        "mode_selector",
+        "btn_boost",
+        "btn_optimize",
+        "btn_schedule",
+        "btn_main_switch",
+        "set_max_price",
+        "set_max_duration",
+        "set_ready_by",
+        "set_solar_buffer",
+        "set_solar_min",
+    ):
+        assert f'"{key}"' in js
+    assert "normalizeOrder(cfg.layout_order" in js
+    assert "data-ed-move" in js
+    assert "data-ed-drag" in js
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "layout_order" in readme
+
+
 def test_python_files_have_version_stamps_and_docstrings() -> None:
     """Verifierar AC-18: alla .py-filer i komponenten har versionsstämpel och docstrings på allt."""
     py_files = sorted(COMPONENT_DIR.glob("*.py"))
