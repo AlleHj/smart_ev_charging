@@ -38,6 +38,7 @@ auto_hide: true
 
 # --- Visa / göm informationspaneler & prisgraf (true / false) ---
 show_header: true               # Titel, aktivt läge, svensk laddstatus & live-effekt
+show_connection_badge: true     # Tydlig bricka: "Bil ansluten" (grön) / "Ej ansluten" (grå)
 show_soc: true                  # Klickbar batterinivå (t.ex. 62 % -> 80 %) i sidhuvudet
 show_status_banner: true        # Huvudruta med Planerad laddstart & Laddningsbeslut
 show_price_chart: true          # Interaktiv kvartsprisgraf med pristakslinje & utvalda kvartar

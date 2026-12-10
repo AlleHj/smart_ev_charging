@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -22,6 +22,7 @@ const DEFAULT_CONFIG = {
   mode_selector_style: "dropdown",
   // Informationspaneler & graf (true / false)
   show_header: true,
+  show_connection_badge: true,
   show_soc: true,
   show_status_banner: true,
   show_price_chart: true,
@@ -260,6 +261,7 @@ class SmartEvChargingCard extends HTMLElement {
       title: "Avancerad Elbilsladdning",
       auto_hide: true,
       mode_selector_style: "dropdown",
+      show_connection_badge: true,
       show_mode_selector: true,
       show_price_chart: true,
       show_smart_button: true,
@@ -530,7 +532,44 @@ class SmartEvChargingCard extends HTMLElement {
     });
   }
 
-  _deriveThemeStatus(modeState, reasonState, attrs) {
+  _deriveConnectionStatus(attrs) {
+    const chargerStatus = String(attrs.charger_status || "unknown")
+      .trim()
+      .toLowerCase();
+
+    if (chargerStatus === "disconnected" || chargerStatus === "car_disconnected") {
+      return {
+        connected: false,
+        label: "Ej ansluten",
+        icon: "mdi:power-plug-off-outline",
+        cssClass: "conn-disconnected",
+      };
+    }
+    if (
+      chargerStatus === "offline" ||
+      chargerStatus === "searching_for_master" ||
+      chargerStatus === "unknown" ||
+      chargerStatus === "unavailable"
+    ) {
+      return {
+        connected: false,
+        label:
+          chargerStatus === "offline" || chargerStatus === "searching_for_master"
+            ? "Laddare offline"
+            : "Status okänd",
+        icon: "mdi:lan-disconnect",
+        cssClass: "conn-offline",
+      };
+    }
+    return {
+      connected: true,
+      label: "Bil ansluten",
+      icon: "mdi:ev-plug-type2",
+      cssClass: "conn-connected",
+    };
+  }
+
+  _deriveThemeStatus(modeState, reasonState, attrs, smartOn = false, solarOn = false, showConnBadge = true) {
     const chargerStatus = String(attrs.charger_status || "unknown").toLowerCase();
     const mode = modeState ? modeState.state : "AV";
     const reason = reasonState ? String(reasonState.state) : "";
@@ -549,10 +588,17 @@ class SmartEvChargingCard extends HTMLElement {
       };
     }
     if (chargerStatus === "disconnected" || chargerStatus === "car_disconnected") {
+      const idleBadge = showConnBadge
+        ? smartOn
+          ? "Smartladda redo"
+          : solarOn
+            ? "Solenergi redo"
+            : "Läge: Av"
+        : "Ingen bil ansluten";
       return {
         tone: "neutral",
-        badge: "Ingen bil ansluten",
-        icon: "mdi:ev-plug-type2",
+        badge: idleBadge,
+        icon: "mdi:ev-station",
         pulse: false,
       };
     }
@@ -828,13 +874,23 @@ class SmartEvChargingCard extends HTMLElement {
     const durAttrs = (durSt && durSt.attributes) || {};
     const costAttrs = (costSt && costSt.attributes) || {};
     const lastCostAttrs = (lastCostSt && lastCostSt.attributes) || {};
-    const theme = this._deriveThemeStatus(modeSt, reasonSt, attrs);
 
     const smartOn = Boolean(smartSw && smartSw.state === "on");
     const boostOn = Boolean(boostSw && boostSw.state === "on");
     const optOn = Boolean(optSw && optSw.state === "on");
     const solarExists = Boolean(solarSw);
     const solarOn = Boolean(solarSw && solarSw.state === "on");
+
+    const showConnectionBadge = Boolean(cfg.show_connection_badge);
+    const conn = this._deriveConnectionStatus(attrs);
+    const theme = this._deriveThemeStatus(
+      modeSt,
+      reasonSt,
+      attrs,
+      smartOn,
+      solarExists && solarOn,
+      showConnectionBadge
+    );
 
     const scheduleEntityId = attrs.time_schedule_entity_id || null;
     const scheduleSt =
@@ -990,6 +1046,21 @@ class SmartEvChargingCard extends HTMLElement {
             </div>
           </div>
           <div class="header-badges">
+            ${
+              showConnectionBadge
+                ? `
+                <span
+                  class="conn-pill ${escapeHtml(conn.cssClass)}"
+                  data-more-info="${escapeHtml(attrs.status_entity_id || "")}"
+                  title="Kabelanslutning till laddboxen (tryck för statushistorik)"
+                >
+                  ${conn.connected ? `<span class="conn-dot"></span>` : ""}
+                  <ha-icon icon="${escapeHtml(conn.icon)}"></ha-icon>
+                  ${escapeHtml(conn.label)}
+                </span>
+              `
+                : ""
+            }
             ${
               showSocBadge
                 ? attrs.ev_soc_available
@@ -1706,6 +1777,7 @@ class SmartEvChargingCard extends HTMLElement {
         gap: 8px;
         flex-wrap: wrap;
       }
+      .conn-pill,
       .soc-pill,
       .status-pill {
         display: inline-flex;
@@ -1718,6 +1790,32 @@ class SmartEvChargingCard extends HTMLElement {
         white-space: nowrap;
         cursor: pointer;
       }
+      .conn-pill ha-icon { --mdc-icon-size: 16px; }
+      .conn-pill.conn-connected {
+        background: rgba(16, 185, 129, 0.14);
+        color: #10b981;
+        border: 1px solid rgba(16, 185, 129, 0.38);
+      }
+      .conn-pill.conn-connected ha-icon { color: #10b981; }
+      .conn-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #10b981;
+        flex-shrink: 0;
+      }
+      .conn-pill.conn-disconnected {
+        background: var(--ev-surface);
+        color: var(--secondary-text-color);
+        border: 1px solid var(--ev-border);
+      }
+      .conn-pill.conn-disconnected ha-icon { color: var(--secondary-text-color); }
+      .conn-pill.conn-offline {
+        background: rgba(245, 158, 11, 0.15);
+        color: #f59e0b;
+        border: 1px solid rgba(245, 158, 11, 0.38);
+      }
+      .conn-pill.conn-offline ha-icon { color: #f59e0b; }
       .soc-pill {
         background: var(--ev-surface);
         border: 1px solid var(--ev-border);
@@ -2230,6 +2328,7 @@ const EDITOR_GROUPS = [
     heading: "Paneler, graf & siffror (visa / göm)",
     items: [
       { key: "show_header", label: "Sidhuvud med titel & aktivt läge" },
+      { key: "show_connection_badge", label: "Anslutningsbricka (Bil ansluten / Ej ansluten)" },
       { key: "show_soc", label: "Bilens batterinivå (SoC % -> mål %)" },
       { key: "show_status_banner", label: "Prognos- & beslutsruta (Planerad laddstart)" },
       { key: "show_price_chart", label: "Kvartsprisgraf med pristakslinje" },

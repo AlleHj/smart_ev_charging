@@ -162,6 +162,7 @@ mode_selector_style: dropdown    # "dropdown" (standard) eller "segmented"
 
 # Visa / göm informationspaneler & prisgraf (true / false)
 show_header: true
+show_connection_badge: true      # Tydlig bricka: Bil ansluten / Ej ansluten
 show_soc: true
 show_status_banner: true
 show_price_chart: true
