@@ -1,4 +1,4 @@
-![Version](https://img.shields.io/badge/version-1.0.1-blue.svg)
+![Version](https://img.shields.io/badge/version-1.0.2-blue.svg)
 ![Home Assistant](https://img.shields.io/badge/home%20assistant-2026.10%2B-orange.svg)
 
 # Avancerad Elbilsladdning (`smart_ev_charging`)

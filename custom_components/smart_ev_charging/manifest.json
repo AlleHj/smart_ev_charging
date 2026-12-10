@@ -19,5 +19,5 @@
     "custom_components.smart_ev_charging"
   ],
   "requirements": [],
-  "version": "1.0.1"
+  "version": "1.0.2"
 }
