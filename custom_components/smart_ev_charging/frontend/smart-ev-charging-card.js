@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.4.2";
+const CARD_VERSION = "1.4.3";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -250,6 +250,8 @@ class SmartEvChargingCard extends HTMLElement {
     this._resolvedEntities = {};
     this._lastSignature = "";
     this._pendingRender = false;
+    this._selectOpenUntil = 0;
+    this._dirtyInputEl = null;
   }
 
   static getConfigElement() {
@@ -303,7 +305,13 @@ class SmartEvChargingCard extends HTMLElement {
     }
 
     const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
-    if (activeEl && (activeEl.tagName === "SELECT" || activeEl.tagName === "INPUT")) {
+    const isTypingInput = Boolean(
+      activeEl && activeEl.tagName === "INPUT" && this._dirtyInputEl === activeEl
+    );
+    const isSelectMenuOpen = Boolean(
+      activeEl && activeEl.tagName === "SELECT" && Date.now() < this._selectOpenUntil
+    );
+    if (isTypingInput || isSelectMenuOpen) {
       this._pendingRender = true;
       return;
     }
@@ -1681,22 +1689,54 @@ class SmartEvChargingCard extends HTMLElement {
       });
     });
 
+    const clearFormLocks = () => {
+      this._selectOpenUntil = 0;
+      this._dirtyInputEl = null;
+    };
+
+    const bindSelectImmediate = (sel, onSelectValue) => {
+      const markMenuOpening = () => {
+        this._selectOpenUntil = Date.now() + 4000;
+      };
+      sel.addEventListener("pointerdown", markMenuOpening);
+      sel.addEventListener("mousedown", markMenuOpening);
+      sel.addEventListener("keydown", (ev) => {
+        if (ev.key === " " || ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          markMenuOpening();
+        } else if (ev.key === "Escape") {
+          this._selectOpenUntil = 0;
+          this._flushPendingRender();
+        }
+      });
+      sel.addEventListener("change", (ev) => {
+        clearFormLocks();
+        const val = ev.target.value;
+        if (typeof sel.blur === "function") {
+          sel.blur();
+        }
+        onSelectValue(val);
+      });
+      sel.addEventListener("blur", () => {
+        this._selectOpenUntil = 0;
+        this._flushPendingRender();
+      });
+    };
+
     root.querySelectorAll("[data-toggle]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearFormLocks();
         const key = btn.getAttribute("data-toggle");
         if (key) this._toggleSwitch(key);
       });
     });
 
     root.querySelectorAll("[data-mode-select]").forEach((sel) => {
-      sel.addEventListener("change", (ev) => {
-        this._setChargingMode(ev.target.value);
-      });
-      sel.addEventListener("blur", () => this._flushPendingRender());
+      bindSelectImmediate(sel, (val) => this._setChargingMode(val));
     });
 
     root.querySelectorAll("[data-mode-btn]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearFormLocks();
         const mode = btn.getAttribute("data-mode-btn");
         if (mode) this._setChargingMode(mode);
       });
@@ -1704,6 +1744,7 @@ class SmartEvChargingCard extends HTMLElement {
 
     root.querySelectorAll("[data-external-toggle]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearFormLocks();
         const entityId = btn.getAttribute("data-external-toggle");
         if (entityId) this._toggleEntityId(entityId);
       });
@@ -1729,6 +1770,7 @@ class SmartEvChargingCard extends HTMLElement {
 
     root.querySelectorAll("[data-step-key]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearFormLocks();
         const key = btn.getAttribute("data-step-key");
         const delta = Number(btn.getAttribute("data-delta") || 0);
         const st = key ? this._getState(key) : null;
@@ -1740,19 +1782,56 @@ class SmartEvChargingCard extends HTMLElement {
     });
 
     root.querySelectorAll("[data-number-input]").forEach((inp) => {
+      let typingFromKeyboard = false;
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          clearFormLocks();
+          const key = inp.getAttribute("data-number-input");
+          if (key) this._setNumberValue(key, inp.value);
+          if (typeof inp.blur === "function") inp.blur();
+        } else if (ev.key === "Escape") {
+          clearFormLocks();
+          if (typeof inp.blur === "function") inp.blur();
+          this._flushPendingRender();
+        } else if (ev.key !== "Tab") {
+          typingFromKeyboard = true;
+          this._dirtyInputEl = inp;
+        }
+      });
+      inp.addEventListener("input", (ev) => {
+        const inputType = ev && typeof ev.inputType === "string" ? ev.inputType : "";
+        if (
+          typingFromKeyboard ||
+          inputType.startsWith("insert") ||
+          inputType.startsWith("delete")
+        ) {
+          this._dirtyInputEl = inp;
+        } else {
+          // Pilknappar inuti <input type="number"> ska uppdatera direkt
+          clearFormLocks();
+          const key = inp.getAttribute("data-number-input");
+          if (key) this._setNumberValue(key, inp.value);
+        }
+        typingFromKeyboard = false;
+      });
       inp.addEventListener("change", (ev) => {
+        clearFormLocks();
         const key = inp.getAttribute("data-number-input");
         if (key) this._setNumberValue(key, ev.target.value);
       });
-      inp.addEventListener("blur", () => this._flushPendingRender());
+      inp.addEventListener("blur", () => {
+        if (this._dirtyInputEl === inp) {
+          this._dirtyInputEl = null;
+        }
+        this._flushPendingRender();
+      });
     });
 
     root.querySelectorAll("[data-select-key]").forEach((sel) => {
-      sel.addEventListener("change", (ev) => {
+      bindSelectImmediate(sel, (val) => {
         const key = sel.getAttribute("data-select-key");
-        if (key) this._selectOption(key, ev.target.value);
+        if (key) this._selectOption(key, val);
       });
-      sel.addEventListener("blur", () => this._flushPendingRender());
     });
   }
 
