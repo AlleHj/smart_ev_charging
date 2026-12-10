@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -683,12 +683,12 @@ class SmartEvChargingCard extends HTMLElement {
     };
   }
 
-  _buildPriceChartHtml(bars, maxPrice, optActive, priceEntityId) {
+  _buildPriceChartHtml(bars, maxPrice, optOn, hasDurationLimit, priceEntityId) {
     if (!Array.isArray(bars) || bars.length === 0) {
       return `
         <div class="chart-panel">
           <div class="chart-header">
-            <span class="chart-title"><ha-icon icon="mdi:chart-bar"></ha-icon>Kvartspriser</span>
+            <span class="chart-title"><ha-icon icon="mdi:chart-bar"></ha-icon>Kommande kvartspriser</span>
             <span class="chart-readout">Väntar på prisdata från Elpris Kvart</span>
           </div>
         </div>
@@ -704,99 +704,181 @@ class SmartEvChargingCard extends HTMLElement {
     const maxVal = Math.max(0.5, ...prices, capVal !== null ? capVal * 1.08 : 0.5);
     const span = Math.max(0.1, maxVal - minVal);
 
-    const svgW = 560;
-    const svgH = 112;
-    const padTop = 10;
-    const padBottom = 20;
+    const svgW = 640;
+    const svgH = 104;
+    const padTop = 9;
+    const padBottom = 4;
     const plotH = svgH - padTop - padBottom;
     const toY = (v) => padTop + ((maxVal - v) / span) * plotH;
     const zeroY = toY(0);
-    const capY = capVal !== null ? Math.max(padTop, Math.min(padTop + plotH, toY(capVal))) : null;
+    const capY =
+      capVal !== null ? Math.max(padTop, Math.min(padTop + plotH, toY(capVal))) : null;
 
     const count = bars.length;
     const slotW = svgW / count;
-    const barW = Math.max(2.2, slotW - (count > 36 ? 1.6 : 2.5));
+    const gap = count > 96 ? 0.8 : count > 48 ? 1.3 : 2.2;
+    const barW = Math.max(1.4, slotW - gap);
+
+    // Dekoda flaggor (stödjer både bitmask 'f' och äldre fält 'sel'/'ok'/'sch'/'now')
+    const decoded = bars.map((bar) => {
+      const f = typeof bar.f === "number" ? bar.f : null;
+      const isSelected = Boolean(
+        optOn && (bar.sel === true || (f !== null && (f & 1) !== 0))
+      );
+      const isOk = f !== null ? (f & 2) !== 0 : Boolean(bar.ok);
+      const isSched = f !== null ? (f & 4) !== 0 : bar.sch !== false;
+      const isNow = f !== null ? (f & 8) !== 0 : Boolean(bar.now);
+      const endStr = bar.e || bar.end || "";
+      return {
+        ...bar,
+        endStr,
+        isSelected,
+        isOk,
+        isSched,
+        isNow,
+      };
+    });
+
+    const hasAnySelected = decoded.some((b) => b.isSelected);
+
+    // Bygg sammanhängande bakgrundszoner + toppmarkörer för utvalda billigaste kvartar
+    // (så även kvartar med 0,00 kr/kWh eller väldigt låga staplar syns kristallklart i grafen!)
+    const selectedZones = [];
+    if (optOn && hasAnySelected) {
+      let runStart = -1;
+      for (let i = 0; i <= count; i++) {
+        const sel = i < count && decoded[i].isSelected;
+        if (sel && runStart === -1) {
+          runStart = i;
+        } else if (!sel && runStart !== -1) {
+          const zoneX = runStart * slotW;
+          const zoneW = (i - runStart) * slotW;
+          selectedZones.push(`
+            <rect
+              x="${zoneX.toFixed(2)}"
+              y="2"
+              width="${zoneW.toFixed(2)}"
+              height="${(svgH - 4).toFixed(2)}"
+              rx="3"
+              class="selected-zone"
+            />
+            <rect
+              x="${zoneX.toFixed(2)}"
+              y="1.5"
+              width="${zoneW.toFixed(2)}"
+              height="3.5"
+              rx="1.75"
+              class="selected-cap"
+            />
+          `);
+          runStart = -1;
+        }
+      }
+    }
 
     const rects = [];
-    const xLabels = [];
-    const labelStep = count <= 16 ? 4 : count <= 32 ? 8 : 12;
+    const midnightLines = [];
+    const xTicksHtml = [];
+    // Välj lagom etikettsteg på X-axeln beroende på antal nedladdade kvartar (t.ex. var 2:a, 3:e eller 4:e timme)
+    const hourInterval = count <= 36 ? 2 : count <= 72 ? 3 : count <= 112 ? 4 : 6;
 
-    bars.forEach((bar, idx) => {
+    decoded.forEach((bar, idx) => {
       const p = Number(bar.p || 0);
       const x = idx * slotW + (slotW - barW) / 2;
       const valY = toY(p);
       const y = p >= 0 ? valY : zeroY;
-      const h = Math.max(2, Math.abs(zeroY - valY));
+      const h = Math.max(2.2, Math.abs(zeroY - valY));
 
-      let fill = "#f59e0b"; // Över pristak
-      let statusLabel = "Över pristak";
-      if (bar.sel) {
-        fill = "#6366f1";
-        statusLabel = "Utvald laddkvart";
-      } else if (bar.sch === false) {
-        fill = "rgba(148, 163, 184, 0.42)";
-        statusLabel = "Utanför tidsschema";
-      } else if (bar.ok) {
-        fill = optActive ? "rgba(16, 185, 129, 0.48)" : "#10b981";
-        statusLabel = optActive ? "Under pristak (ej vald)" : "Godkänd under pristak";
+      if (idx > 0 && bar.t === "00:00") {
+        const lineX = (idx * slotW).toFixed(2);
+        midnightLines.push(
+          `<line x1="${lineX}" y1="${padTop - 2}" x2="${lineX}" y2="${svgH}" class="midnight-line" />`
+        );
       }
 
-      const tip = `${bar.day} ${bar.t}–${bar.end} • ${formatSvNumber(p, 2)} kr/kWh • ${statusLabel}`;
+      let fill = optOn && hasAnySelected ? "rgba(245, 158, 11, 0.42)" : "#f59e0b";
+      let statusLabel = "Över pristak";
+      if (bar.isSelected) {
+        fill = "#6366f1";
+        statusLabel = "★ Utvald billigaste kvart";
+      } else if (!bar.isSched) {
+        fill = "rgba(148, 163, 184, 0.34)";
+        statusLabel = "Utanför tidsschema";
+      } else if (bar.isOk) {
+        fill = optOn && hasAnySelected ? "rgba(16, 185, 129, 0.34)" : "#10b981";
+        statusLabel = optOn ? "Under pristak (ej utvald)" : "Godkänd under pristak";
+      }
+
+      const tip = `${bar.isNow ? "Nu" : bar.day} ${bar.t}–${bar.endStr} • ${formatSvNumber(p, 2)} kr/kWh • ${statusLabel}`;
       rects.push(`
         <g class="chart-bar-group" data-bar-tip="${escapeHtml(tip)}">
           <rect
-            x="${x.toFixed(2)}"
-            y="${padTop}"
+            x="${(idx * slotW).toFixed(2)}"
+            y="0"
             width="${slotW.toFixed(2)}"
-            height="${plotH}"
+            height="${svgH}"
             fill="transparent"
           />
           <rect
-            class="chart-bar ${bar.now ? "bar-now" : ""}"
+            class="chart-bar ${bar.isNow ? "bar-now" : ""} ${bar.isSelected ? "bar-selected" : ""}"
             x="${x.toFixed(2)}"
             y="${y.toFixed(2)}"
             width="${barW.toFixed(2)}"
             height="${h.toFixed(2)}"
-            rx="2"
+            rx="${count > 80 ? "1.2" : "2"}"
             fill="${fill}"
           />
           ${
-            bar.now
+            bar.isNow
               ? `<circle cx="${(x + barW / 2).toFixed(2)}" cy="${Math.max(4, y - 4).toFixed(2)}" r="2.6" fill="var(--primary-text-color)" />`
               : ""
           }
         </g>
       `);
 
-      if (idx % labelStep === 0 || bar.t === "00:00") {
-        xLabels.push(`
-          <text
-            x="${(x + barW / 2).toFixed(2)}"
-            y="${svgH - 4}"
-            text-anchor="${idx === 0 ? "start" : "middle"}"
-            class="chart-axis-text"
-          >${escapeHtml(bar.t)}</text>
-        `);
+      // X-axeletiketter i HTML (så texten aldrig förvrängs av SVG-skalning)
+      const [hhStr, mmStr] = String(bar.t || "").split(":");
+      const hh = Number(hhStr);
+      const isWholeInterval = mmStr === "00" && !Number.isNaN(hh) && hh % hourInterval === 0;
+      if (idx === 0 || (idx >= 3 && isWholeInterval)) {
+        const pct = ((idx + 0.5) / count) * 100;
+        const alignClass = idx === 0 ? "tick-start" : pct > 94 ? "tick-end" : "";
+        const tickLabel = idx === 0 ? `Nu ${bar.t}` : bar.t === "00:00" ? "00:00" : bar.t;
+        xTicksHtml.push(
+          `<span class="xaxis-tick ${alignClass} ${bar.t === "00:00" && idx > 0 ? "tick-midnight" : ""}" style="left:${pct.toFixed(2)}%">${escapeHtml(tickLabel)}</span>`
+        );
       }
     });
 
-    const nowBar = bars.find((b) => b.now) || bars[0];
-    const defaultReadout = nowBar
-      ? `${nowBar.now ? "Nu" : nowBar.day} ${nowBar.t}–${nowBar.end} • ${formatSvNumber(nowBar.p, 2)} kr/kWh`
-      : "";
+    const firstBar = decoded[0];
+    const lastBar = decoded[decoded.length - 1];
+    const endDisplay = lastBar.endStr === "00:00" ? "24:00" : lastBar.endStr;
+    const spanText = `Nu ${firstBar.t} → ${lastBar.day} ${endDisplay}`;
+
+    const nowBar = decoded.find((b) => b.isNow) || firstBar;
+    const defaultReadout =
+      optOn && !hasDurationLimit
+        ? "Välj Max laddtid (1–8 h) för att markera billigaste kvartar"
+        : nowBar
+          ? `${nowBar.isNow ? "Nu" : nowBar.day} ${nowBar.t}–${nowBar.endStr} • ${formatSvNumber(nowBar.p, 2)} kr/kWh`
+          : "";
+
+    const selectedCountInChart = decoded.filter((b) => b.isSelected).length;
 
     return `
       <div class="chart-panel">
         <div class="chart-header">
           <span class="chart-title" data-more-info="${escapeHtml(priceEntityId || "")}">
             <ha-icon icon="mdi:chart-bar"></ha-icon>
-            <span>Kommande kvartspriser (${bars.length} kvartar)</span>
+            <span>Kommande kvartspriser <small class="chart-span">(${escapeHtml(spanText)})</small></span>
           </span>
           <span class="chart-readout" id="ev-chart-readout" data-default-tip="${escapeHtml(defaultReadout)}">
             ${escapeHtml(defaultReadout)}
           </span>
         </div>
         <svg class="price-svg" viewBox="0 0 ${svgW} ${svgH}" preserveAspectRatio="none" role="img" aria-label="Kvartsprisgraf">
+          ${selectedZones.join("")}
+          ${midnightLines.join("")}
           ${
             minVal < 0
               ? `<line x1="0" y1="${zeroY.toFixed(2)}" x2="${svgW}" y2="${zeroY.toFixed(2)}" class="zero-line" />`
@@ -808,12 +890,12 @@ class SmartEvChargingCard extends HTMLElement {
               ? `<line x1="0" y1="${capY.toFixed(2)}" x2="${svgW}" y2="${capY.toFixed(2)}" class="cap-line" />`
               : ""
           }
-          ${xLabels.join("")}
         </svg>
+        <div class="chart-xaxis">${xTicksHtml.join("")}</div>
         <div class="chart-legend">
           ${
-            optActive
-              ? `<span class="legend-item"><i style="background:#6366f1"></i>Utvald kvart</span>`
+            optOn && hasAnySelected
+              ? `<span class="legend-item legend-selected"><i style="background:#6366f1"></i>Utvalda kvartar (${selectedCountInChart} st)</span>`
               : ""
           }
           <span class="legend-item"><i style="background:#10b981"></i>Under pristak</span>
@@ -1114,7 +1196,8 @@ class SmartEvChargingCard extends HTMLElement {
       ? this._buildPriceChartHtml(
           chartBars,
           maxPrice,
-          Boolean(attrs.cheapest_quarters_active || optOn),
+          optOn,
+          Boolean(maxHours && maxHours > 0),
           attrs.price_entity_id
         )
       : "";
@@ -1883,6 +1966,11 @@ class SmartEvChargingCard extends HTMLElement {
         cursor: pointer;
       }
       .chart-title ha-icon { --mdc-icon-size: 17px; color: var(--ev-accent); }
+      .chart-span {
+        font-weight: 600;
+        color: var(--secondary-text-color);
+        font-size: 0.73rem;
+      }
       .chart-readout {
         font-size: 0.75rem;
         font-weight: 600;
@@ -1890,13 +1978,27 @@ class SmartEvChargingCard extends HTMLElement {
       }
       .price-svg {
         width: 100%;
-        height: 108px;
+        height: 100px;
         display: block;
         overflow: visible;
       }
+      .selected-zone {
+        fill: rgba(99, 102, 241, 0.16);
+        stroke: rgba(99, 102, 241, 0.35);
+        stroke-width: 0.8;
+      }
+      .selected-cap {
+        fill: #6366f1;
+      }
+      .midnight-line {
+        stroke: var(--secondary-text-color);
+        stroke-width: 1;
+        stroke-dasharray: 3 3;
+        opacity: 0.38;
+      }
       .chart-bar-group { cursor: pointer; }
       .chart-bar { transition: opacity 0.12s ease; }
-      .chart-bar-group:hover .chart-bar { opacity: 0.82; }
+      .chart-bar-group:hover .chart-bar { opacity: 0.85; }
       .cap-line {
         stroke: #ef4444;
         stroke-width: 1.4;
@@ -1908,17 +2010,44 @@ class SmartEvChargingCard extends HTMLElement {
         stroke-width: 0.8;
         opacity: 0.4;
       }
-      .chart-axis-text {
-        font-size: 10.5px;
-        fill: var(--secondary-text-color);
+      .chart-xaxis {
+        position: relative;
+        height: 16px;
+        width: 100%;
+        margin-top: 3px;
+      }
+      .xaxis-tick {
+        position: absolute;
+        top: 0;
+        transform: translateX(-50%);
+        font-size: 0.69rem;
         font-weight: 600;
+        color: var(--secondary-text-color);
+        white-space: nowrap;
+      }
+      .xaxis-tick.tick-start {
+        left: 0 !important;
+        transform: none;
+        color: var(--primary-text-color);
+        font-weight: 700;
+      }
+      .xaxis-tick.tick-end {
+        transform: translateX(-100%);
+      }
+      .xaxis-tick.tick-midnight {
+        color: var(--primary-text-color);
+        font-weight: 700;
       }
       .chart-legend {
         display: flex;
         align-items: center;
         gap: 12px;
         flex-wrap: wrap;
-        margin-top: 6px;
+        margin-top: 5px;
+      }
+      .legend-selected {
+        color: var(--primary-text-color) !important;
+        font-weight: 700;
       }
       .legend-item {
         display: inline-flex;

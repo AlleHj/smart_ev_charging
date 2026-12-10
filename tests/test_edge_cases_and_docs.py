@@ -10,6 +10,13 @@ from pathlib import Path
 
 import homeassistant.util.dt as dt_util
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.select import (
+    ATTR_OPTION,
+    SERVICE_SELECT_OPTION,
+)
+from homeassistant.components.select import (
+    DOMAIN as SELECT_DOMAIN,
+)
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -40,6 +47,9 @@ from custom_components.smart_ev_charging.const import (
     ENTITY_ID_SUFFIX_ACTIVE_CONTROL_MODE_SENSOR,
     ENTITY_ID_SUFFIX_CHARGED_DURATION_SENSOR,
     ENTITY_ID_SUFFIX_ENABLE_SOLAR_CHARGING_SWITCH,
+    ENTITY_ID_SUFFIX_MAX_CHARGE_DURATION_SELECT,
+    ENTITY_ID_SUFFIX_OPTIMIZE_QUARTERS_SWITCH,
+    ENTITY_ID_SUFFIX_READY_BY_TIME_SELECT,
     ENTITY_ID_SUFFIX_SMART_ENABLE_SWITCH,
     ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR,
 )
@@ -242,6 +252,137 @@ async def test_sek_price_attributes_schedules_offline_and_solar_without_house(
     dur_state = hass.states.get(dur_sens)
     assert dur_state is not None
     assert float(dur_state.state) == 0.0
+
+
+async def test_price_chart_spans_all_downloaded_quarters_from_now_and_toggles_selection_markers(
+    hass: HomeAssistant,
+    elpris_kvart_setup: str,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Verifierar att prisgrafen sträcker sig från nu till sista nedladdade priset och markerar/avmarkerar kvartar direkt."""
+    t_now = datetime(2026, 12, 10, 14, 0, 0, tzinfo=dt_util.UTC)
+    freezer.move_to(t_now)
+
+    async_mock_service(hass, EASEE_DOMAIN, EASEE_SERVICE_ACTION_COMMAND)
+    async_mock_service(hass, EASEE_DOMAIN, EASEE_SERVICE_SET_DYNAMIC_CURRENT)
+
+    hass.states.async_set("sensor.easee_status", "disconnected")
+    hass.states.async_set("switch.easee_enabled", STATE_ON)
+
+    # Skapa 4 historiska kvartar (före t_now -> ska EJ vara med) + 120 kommande kvartar (30 timmar framåt -> ALLA ska vara med!)
+    raw_today = []
+    for idx in range(-4, 40):
+        q_start = t_now + timedelta(minutes=15 * idx)
+        raw_today.append(
+            {
+                "SEK_per_kWh": 0.20 if idx in (10, 11, 12, 13) else 0.90,
+                "time_start": q_start.isoformat(),
+                "time_end": (q_start + timedelta(minutes=15)).isoformat(),
+            }
+        )
+    raw_tomorrow = []
+    for idx in range(40, 120):
+        q_start = t_now + timedelta(minutes=15 * idx)
+        raw_tomorrow.append(
+            {
+                "SEK_per_kWh": 0.95,
+                "time_start": q_start.isoformat(),
+                "time_end": (q_start + timedelta(minutes=15)).isoformat(),
+            }
+        )
+
+    hass.states.async_set(
+        elpris_kvart_setup,
+        "0.90",
+        {
+            "unit_of_measurement": "SEK/kWh",
+            "price_area": "SE4",
+            "raw_today": raw_today,
+            "tomorrow_hourly_prices_sek": raw_tomorrow,
+        },
+    )
+
+    entry_id = "entry_chart_span"
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_CHARGER_DEVICE: "easee_chart_box",
+            CONF_STATUS_SENSOR: "sensor.easee_status",
+            CONF_CHARGER_ENABLED_SWITCH_ID: "switch.easee_enabled",
+            CONF_PRICE_SENSOR: elpris_kvart_setup,
+        },
+        entry_id=entry_id,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    ent_reg = er.async_get(hass)
+    opt_sw = ent_reg.async_get_entity_id(
+        "switch", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_OPTIMIZE_QUARTERS_SWITCH}"
+    )
+    dur_sel = ent_reg.async_get_entity_id(
+        "select", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_MAX_CHARGE_DURATION_SELECT}"
+    )
+    ready_sel = ent_reg.async_get_entity_id(
+        "select", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_READY_BY_TIME_SELECT}"
+    )
+    reason_sens = ent_reg.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry_id}_{ENTITY_ID_SUFFIX_STATUS_REASON_SENSOR}"
+    )
+    assert opt_sw and dur_sel and ready_sel and reason_sens
+
+    # 1. Grafen sträcker sig från exakt nu (kl. 14:00, första stapeln har now-biten 8) över alla 120 nedladdade kvartar!
+    st0 = hass.states.get(reason_sens)
+    assert st0 is not None
+    bars0 = st0.attributes["price_chart_quarters"]
+    assert len(bars0) == 120
+    assert (bars0[0]["f"] & 8) != 0
+    assert all("sel" not in b and (b["f"] & 1) == 0 for b in bars0)
+
+    # 2. Välj Max laddtid '1 h' (4 kvartar), Färdig senast 'Ingen sluttid' och slå PÅ 'Billigaste kvartar'
+    #    (även medan bilen är urkopplad!) -> exakt de 4 billigaste kvartarna (0,20 kr) markeras direkt i grafen!
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: dur_sel, ATTR_OPTION: "1 h"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SELECT_DOMAIN,
+        SERVICE_SELECT_OPTION,
+        {ATTR_ENTITY_ID: ready_sel, ATTR_OPTION: "Ingen sluttid"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: opt_sw},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    st_on = hass.states.get(reason_sens)
+    assert st_on is not None
+    bars_on = st_on.attributes["price_chart_quarters"]
+    selected_bars = [b for b in bars_on if b.get("sel") is True and (b["f"] & 1) != 0]
+    assert len(selected_bars) == 4
+    assert all(b["p"] == 0.2 for b in selected_bars)
+
+    # 3. Slå AV 'Billigaste kvartar' -> alla markeringar tas omedelbart bort ur grafen!
+    await hass.services.async_call(
+        SWITCH_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: opt_sw},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    st_off = hass.states.get(reason_sens)
+    assert st_off is not None
+    bars_off = st_off.attributes["price_chart_quarters"]
+    assert all("sel" not in b and (b["f"] & 1) == 0 for b in bars_off)
+    assert st_off.attributes["selected_quarters"] == []
 
 
 def test_python_files_have_version_stamps_and_docstrings() -> None:

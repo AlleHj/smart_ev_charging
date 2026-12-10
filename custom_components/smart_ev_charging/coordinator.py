@@ -2271,6 +2271,91 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             selected_quarters_count=0,
         )
 
+    def _compute_preview_selected_quarters(
+        self,
+        *,
+        now: datetime,
+        price_periods: list[PricePeriod],
+        max_accepted_price_kr: float | None,
+        schedule_ranges: dict[int, list[tuple[int, int]]] | None,
+        limit_seconds: float | None,
+        ready_by_time: time | None,
+    ) -> tuple[frozenset[datetime], list[str], int]:
+        """Beräknar förhandsvisning av utvalda billigaste kvartar för prisgrafen även när bilen är urkopplad.
+
+        Påverkar aldrig styrbeslut eller loggar, utan gör att användaren direkt i prisgrafen ser
+        vilka kvartar som väljs så fort 'Billigaste kvartar' och en 'Max laddtid' (1–8 h) är valda.
+
+        Args:
+            now: Aktuell UTC-tidpunkt.
+            price_periods: Publicerade kvartspriser i UTC.
+            max_accepted_price_kr: Inställt pristak i SEK/kWh eller None.
+            schedule_ranges: Godkända tidsfönster per veckodag eller None.
+            limit_seconds: Vald max laddtid i sekunder eller None.
+            ready_by_time: Vald sluttid från 'Färdig senast' eller None.
+
+        Returns:
+            Tupel med (valda_starttider_utc, formaterade_kvartsblock, antal_kvartar).
+        """
+        if limit_seconds is None or max_accepted_price_kr is None:
+            return frozenset(), [], 0
+
+        remaining_seconds = max(0.0, limit_seconds - self._accumulated_charge_seconds)
+        if remaining_seconds <= 0.0:
+            return frozenset(), [], 0
+
+        future_or_current = [p for p in price_periods if p.period_end > now]
+        if not future_or_current:
+            return frozenset(), [], 0
+
+        candidate_deadlines = [
+            dl
+            for dl in (
+                compute_ready_by_deadline_utc(now, ready_by_time),
+                compute_schedule_window_end_utc(now, schedule_ranges),
+            )
+            if dl is not None
+        ]
+        effective_deadline_utc = (
+            min(candidate_deadlines) if candidate_deadlines else None
+        )
+
+        eligible_periods = [
+            p
+            for p in future_or_current
+            if p.price_sek <= max_accepted_price_kr
+            and self._is_period_allowed_by_schedule(p, schedule_ranges)
+            and (
+                effective_deadline_utc is None or p.period_end <= effective_deadline_utc
+            )
+        ]
+        sorted_eligible = sorted(
+            eligible_periods,
+            key=lambda p: (round(p.price_sek, 6), p.period_start),
+        )
+        selected_periods: list[PricePeriod] = []
+        covered_seconds = 0.0
+        for candidate in sorted_eligible:
+            if covered_seconds >= remaining_seconds and selected_periods:
+                break
+            deliverable = max(
+                0.0,
+                (
+                    candidate.period_end - max(now, candidate.period_start)
+                ).total_seconds(),
+            )
+            if deliverable <= 0.0:
+                continue
+            selected_periods.append(candidate)
+            covered_seconds += deliverable
+
+        chronological = sorted(selected_periods, key=lambda p: p.period_start)
+        return (
+            frozenset(p.period_start for p in chronological),
+            format_contiguous_price_periods_sv(chronological),
+            len(chronological),
+        )
+
     def _build_price_chart_quarters(
         self,
         *,
@@ -2278,25 +2363,23 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price_periods: list[PricePeriod],
         max_accepted_price_kr: float | None,
         schedule_ranges: dict[int, list[tuple[int, int]]] | None,
-        cheapest_quarters_active: bool,
+        optimize_quarters_enabled: bool,
         selected_start_utcs: frozenset[datetime],
-        max_bars: int = 56,
     ) -> list[dict[str, Any]]:
-        """Bygger kompakt stapeldata för kommande kvartar (upp till 14 timmar) till dashboard-kortets prisgraf.
+        """Bygger kompakt stapeldata från innevarande kvart ('klockan nu') till sista nedladdade priset.
 
         Args:
             now: Aktuell UTC-tidpunkt.
-            price_periods: Publicerade kvartspriser i UTC.
+            price_periods: Alla publicerade kvartspriser i UTC från Elpris Kvart.
             max_accepted_price_kr: Aktuellt pristak i SEK/kWh eller None.
             schedule_ranges: Godkända tidsfönster per veckodag eller None.
-            cheapest_quarters_active: True om kvartsoptimering har en aktiv plan.
+            optimize_quarters_enabled: True endast när 'Billigaste kvartar' är PÅ.
             selected_start_utcs: Starttider i UTC för utvalda billigaste kvartar.
-            max_bars: Maximalt antal kvartar att skicka (standard 56 st = 14 h).
 
         Returns:
-            Lista med kompakta uppslagsverk per kvart.
+            Kronologisk lista av alla återstående publicerade kvartar från nu och framåt.
         """
-        upcoming = [p for p in price_periods if p.period_end > now][:max_bars]
+        upcoming = [p for p in price_periods if p.period_end > now]
         if not upcoming:
             return []
 
@@ -2320,23 +2403,26 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max_accepted_price_kr is not None
                 and period.price_sek <= max_accepted_price_kr
             )
-            is_selected = (
-                period.period_start in selected_start_utcs
-                if cheapest_quarters_active
-                else False
+            is_selected = bool(
+                optimize_quarters_enabled and period.period_start in selected_start_utcs
             )
-            bars.append(
-                {
-                    "t": f"{local_start:%H:%M}",
-                    "end": f"{local_end:%H:%M}",
-                    "day": day_label,
-                    "p": round(period.price_sek, 3),
-                    "sel": is_selected,
-                    "ok": bool(allowed_by_sched and within_cap),
-                    "sch": allowed_by_sched,
-                    "now": period.period_start <= now < period.period_end,
-                }
+            is_now = period.period_start <= now < period.period_end
+            flags = (
+                (1 if is_selected else 0)
+                | (2 if (allowed_by_sched and within_cap) else 0)
+                | (4 if allowed_by_sched else 0)
+                | (8 if is_now else 0)
             )
+            bar_item: dict[str, Any] = {
+                "t": f"{local_start:%H:%M}",
+                "e": f"{local_end:%H:%M}",
+                "day": day_label,
+                "p": round(period.price_sek, 3),
+                "f": flags,
+            }
+            if is_selected:
+                bar_item["sel"] = True
+            bars.append(bar_item)
         return bars
 
     def _evaluate_solar_mode(self, hw_max_amps: int) -> tuple[bool, int, str]:
@@ -2988,12 +3074,39 @@ class SmartEVChargingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else None
         )
 
+        # Om 'Billigaste kvartar' är PÅ men bilen t.ex. är urkopplad eller Smartladda är avstängd,
+        # beräkna en skrivskyddad förhandsvisning så att grafen ändå markerar vilka kvartar som väljs!
+        # Om 'Billigaste kvartar' är AV nollställs markeringarna alltid direkt.
+        if not optimize_quarters_enabled:
+            selected_start_utcs = frozenset()
+            selected_quarters = []
+            selected_quarters_count = 0
+            cheapest_quarters_active = False
+        elif (
+            not cheapest_quarters_active
+            and limit_seconds is not None
+            and charger_status not in EASEE_STATUS_COMPLETED_SET
+            and self._accumulated_charge_seconds < limit_seconds
+        ):
+            (
+                selected_start_utcs,
+                selected_quarters,
+                selected_quarters_count,
+            ) = self._compute_preview_selected_quarters(
+                now=now,
+                price_periods=price_periods,
+                max_accepted_price_kr=max_accepted_price_kr,
+                schedule_ranges=schedule_ranges,
+                limit_seconds=limit_seconds,
+                ready_by_time=ready_by_time,
+            )
+
         price_chart_quarters = self._build_price_chart_quarters(
             now=now,
             price_periods=price_periods,
             max_accepted_price_kr=max_accepted_price_kr,
             schedule_ranges=schedule_ranges,
-            cheapest_quarters_active=cheapest_quarters_active,
+            optimize_quarters_enabled=optimize_quarters_enabled,
             selected_start_utcs=selected_start_utcs,
         )
         raw_price_id = self.config.get(CONF_PRICE_SENSOR)
