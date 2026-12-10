@@ -58,6 +58,8 @@ def test_non_production_files_removed_from_component() -> None:
     assert 'customElements.define("smart-ev-charging-card-editor"' in js_source
     for expected_token in (
         "auto_hide",
+        "mode_selector_style",
+        "show_mode_selector",
         "show_price_chart",
         "show_smart_button",
         "show_boost_button",
@@ -69,8 +71,8 @@ def test_non_production_files_removed_from_component() -> None:
         "show_last_cost",
         "show_selected_quarters",
         "show_ready_by",
-        "Aktivera Smart laddning",
-        "Aktivera solenergiladdning",
+        "Smartladda",
+        "Solenergiladda",
     ):
         assert expected_token in js_source
 

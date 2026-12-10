@@ -112,7 +112,7 @@
   "entity": {
     "switch": {
       "smart_charging_enabled": {
-        "name": "Aktivera Smart laddning"
+        "name": "Smartladda"
       },
       "boost_charge_now": {
         "name": "Ladda nu (Boost)"
@@ -121,7 +121,7 @@
         "name": "Optimera billigaste kvartar"
       },
       "solar_surplus_charging_enabled": {
-        "name": "Aktivera solenergiladdning"
+        "name": "Solenergiladda"
       }
     },
     "number": {

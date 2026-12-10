@@ -11,13 +11,15 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
   auto_hide: true,
   compact: false,
   price_step: 0.1,
+  // Stil på lägesväljaren för Av / Smartladda / Solenergiladda: "dropdown" eller "segmented"
+  mode_selector_style: "dropdown",
   // Informationspaneler & graf (true / false)
   show_header: true,
   show_soc: true,
@@ -29,12 +31,13 @@ const DEFAULT_CONFIG = {
   show_duration: true,
   show_last_cost: true,
   show_selected_quarters: true,
-  // Styrknappar (true / false)
+  // Lägesväljare & styrknappar (true / false)
   show_controls: true,
+  show_mode_selector: true,
   show_smart_button: true,
+  show_solar_button: true,
   show_boost_button: true,
   show_optimize_button: true,
-  show_solar_button: true,
   show_schedule_button: true,
   show_main_switch_button: false,
   // Snabbreglage längst ner (true / false)
@@ -80,85 +83,137 @@ const EASEE_STATUS_SV = {
 const ENTITY_SPECS = {
   smart_switch: {
     domain: "switch",
+    translationKey: "smart_charging_enabled",
     uniqueSuffix: "_smart_charging_enabled",
-    idPatterns: ["_aktivera_smart_laddning", "_smart_charging_enabled"],
+    idPatterns: [
+      "_smartladda",
+      "_smartladdning",
+      "_enable_smart_charging",
+      "_aktivera_smart_laddning",
+      "_smart_charging_enabled",
+    ],
   },
   boost_switch: {
     domain: "switch",
+    translationKey: "boost_charge_now",
     uniqueSuffix: "_boost_charge_now",
-    idPatterns: ["_ladda_nu_boost", "_boost_charge_now"],
+    idPatterns: [
+      "_charge_now_boost",
+      "_ladda_nu_boost",
+      "_boost_charge_now",
+    ],
   },
   optimize_switch: {
     domain: "switch",
+    translationKey: "optimize_cheapest_quarters",
     uniqueSuffix: "_optimize_cheapest_quarters",
-    idPatterns: ["_optimera_billigaste_kvartar", "_optimize_cheapest_quarters"],
+    idPatterns: [
+      "_optimize_cheapest_quarters",
+      "_optimera_billigaste_kvartar",
+    ],
   },
   solar_switch: {
     domain: "switch",
-    uniqueSuffix: "_enable_solar_charging",
+    translationKey: "solar_surplus_charging_enabled",
+    uniqueSuffix: "_solar_surplus_charging_enabled",
     idPatterns: [
+      "_solenergiladda",
+      "_enable_solar_charging",
       "_aktivera_solenergiladdning",
       "_solar_surplus_charging_enabled",
-      "_enable_solar_charging",
     ],
   },
   max_price: {
     domain: "number",
+    translationKey: "max_charging_price",
     uniqueSuffix: "_max_charging_price",
-    idPatterns: ["_max_elpris", "_max_charging_price", "_max_electricity_price"],
+    idPatterns: [
+      "_max_electricity_price",
+      "_max_elpris",
+      "_max_charging_price",
+    ],
   },
   solar_buffer: {
     domain: "number",
+    translationKey: "solar_charging_buffer",
     uniqueSuffix: "_solar_charging_buffer",
-    idPatterns: ["_solenergibuffert", "_solar_charging_buffer"],
+    idPatterns: [
+      "_solar_power_buffer",
+      "_solenergibuffert",
+      "_solar_charging_buffer",
+    ],
   },
   min_solar_current: {
     domain: "number",
+    translationKey: "min_solar_charging_current",
     uniqueSuffix: "_min_solar_charging_current",
-    idPatterns: ["_minsta_laddstrom_solenergi", "_min_solar_charging_current"],
+    idPatterns: [
+      "_min_solar_charging_current",
+      "_minsta_laddstrom_solenergi",
+    ],
   },
   max_duration: {
     domain: "select",
+    translationKey: "max_charge_duration",
     uniqueSuffix: "_max_charge_duration",
-    idPatterns: ["_max_laddtid", "_max_charge_duration", "_max_charging_duration"],
+    idPatterns: [
+      "_max_charging_duration",
+      "_max_laddtid",
+      "_max_charge_duration",
+    ],
   },
   ready_by: {
     domain: "select",
+    translationKey: "ready_by_time",
     uniqueSuffix: "_ready_by_time",
-    idPatterns: ["_fardig_senast", "_ready_by_time", "_ready_by"],
+    idPatterns: ["_ready_by", "_fardig_senast", "_ready_by_time"],
   },
   control_mode: {
     domain: "sensor",
+    translationKey: "active_control_mode",
     uniqueSuffix: "_active_control_mode",
-    idPatterns: ["_aktivt_styrningslage", "_active_control_mode"],
+    idPatterns: ["_active_control_mode", "_aktivt_styrningslage"],
   },
   status_reason: {
     domain: "sensor",
+    translationKey: "charging_status_reason",
     uniqueSuffix: "_charging_status_reason",
-    idPatterns: ["_laddningsbeslut", "_charging_status_reason", "_charging_decision"],
+    idPatterns: [
+      "_charging_decision",
+      "_laddningsbeslut",
+      "_charging_status_reason",
+    ],
   },
   planned_start: {
     domain: "sensor",
+    translationKey: "planned_charging_start",
     uniqueSuffix: "_planned_charging_start",
-    idPatterns: ["_planerad_laddstart", "_planned_charging_start"],
+    idPatterns: ["_planned_charging_start", "_planerad_laddstart"],
   },
   charged_duration: {
     domain: "sensor",
+    translationKey: "charged_duration",
     uniqueSuffix: "_charged_duration",
-    idPatterns: ["_laddad_tid", "_charged_duration", "_charged_time"],
+    idPatterns: ["_charged_time", "_laddad_tid", "_charged_duration"],
   },
   session_cost: {
     domain: "sensor",
+    translationKey: "session_charging_cost",
     uniqueSuffix: "_session_charging_cost",
-    idPatterns: ["_laddningskostnad", "_session_charging_cost", "_charging_cost"],
+    idPatterns: [
+      "_charging_cost",
+      "_laddningskostnad",
+      "_session_charging_cost",
+    ],
   },
   last_session_cost: {
     domain: "sensor",
+    translationKey: "last_session_charging_cost",
     uniqueSuffix: "_last_session_charging_cost",
     idPatterns: [
+      "_last_charging_cost",
       "_senaste_laddningskostnad",
       "_last_session_charging_cost",
-      "_last_charging_cost",
     ],
   },
 };
@@ -204,11 +259,13 @@ class SmartEvChargingCard extends HTMLElement {
     return {
       title: "Avancerad Elbilsladdning",
       auto_hide: true,
+      mode_selector_style: "dropdown",
+      show_mode_selector: true,
       show_price_chart: true,
       show_smart_button: true,
+      show_solar_button: true,
       show_boost_button: true,
       show_optimize_button: true,
-      show_solar_button: true,
       show_schedule_button: true,
       show_main_switch_button: false,
       show_cost: true,
@@ -282,23 +339,50 @@ class SmartEvChargingCard extends HTMLElement {
         (!targetEntryId || item.config_entry_id === targetEntryId)
     );
 
+    // Hitta även status_reason-sensorn via dess unika attributsignatur så vi alltid
+    // har tillgång till coordinatorns exakta internal_entity_ids-karta
+    let backendEntityMap = {};
+    const statusByAttrId = Object.keys(hass.states).find((id) => {
+      if (!id.startsWith("sensor.")) return false;
+      const st = hass.states[id];
+      return (
+        st &&
+        st.attributes &&
+        "cheapest_quarters_active" in st.attributes &&
+        "target_current_a" in st.attributes
+      );
+    });
+    if (statusByAttrId && hass.states[statusByAttrId]) {
+      backendEntityMap = hass.states[statusByAttrId].attributes.internal_entity_ids || {};
+    }
+
     for (const [key, spec] of Object.entries(ENTITY_SPECS)) {
+      // 1. Manuell override i YAML
       if (overrides[key] && hass.states[overrides[key]]) {
         resolved[key] = overrides[key];
         continue;
       }
 
-      const byUniqueId = smartEntries.find(
-        (item) =>
-          item.unique_id &&
-          item.unique_id.endsWith(spec.uniqueSuffix) &&
-          item.entity_id.startsWith(`${spec.domain}.`)
-      );
-      if (byUniqueId && hass.states[byUniqueId.entity_id]) {
-        resolved[key] = byUniqueId.entity_id;
+      // 2. Exakt entity_id från koordinatorns EntityRegistry-uppslag
+      if (backendEntityMap[key] && hass.states[backendEntityMap[key]]) {
+        resolved[key] = backendEntityMap[key];
         continue;
       }
 
+      // 3. Matcha via translation_key (eller unique_id) i hass.entities (list_for_display)
+      const byRegistry = smartEntries.find(
+        (item) =>
+          item.entity_id &&
+          item.entity_id.startsWith(`${spec.domain}.`) &&
+          (item.translation_key === spec.translationKey ||
+            (item.unique_id && item.unique_id.endsWith(spec.uniqueSuffix)))
+      );
+      if (byRegistry && hass.states[byRegistry.entity_id]) {
+        resolved[key] = byRegistry.entity_id;
+        continue;
+      }
+
+      // 4. Fallback: Matcha via svenska/engelska entity_id-mönster i hass.states
       const allIds = Object.keys(hass.states).filter((id) =>
         id.startsWith(`${spec.domain}.`)
       );
@@ -314,6 +398,11 @@ class SmartEvChargingCard extends HTMLElement {
       });
       if (byPattern) {
         resolved[key] = byPattern;
+        continue;
+      }
+
+      if (key === "status_reason" && statusByAttrId) {
+        resolved[key] = statusByAttrId;
       }
     }
 
@@ -382,6 +471,39 @@ class SmartEvChargingCard extends HTMLElement {
     const entityId = this._resolvedEntities[key];
     if (!entityId) return;
     this._toggleEntityId(entityId);
+  }
+
+  _setChargingMode(targetMode) {
+    if (!this._hass) return;
+    const smartId = this._resolvedEntities.smart_switch;
+    const solarId = this._resolvedEntities.solar_switch;
+    const smartSt = this._getState("smart_switch");
+    const solarSt = this._getState("solar_switch");
+    const isSmartOn = Boolean(smartSt && smartSt.state === "on");
+    const isSolarOn = Boolean(solarSt && solarSt.state === "on");
+
+    if (targetMode === "smart") {
+      if (solarId && isSolarOn) {
+        this._hass.callService("switch", "turn_off", { entity_id: solarId });
+      }
+      if (smartId && !isSmartOn) {
+        this._hass.callService("switch", "turn_on", { entity_id: smartId });
+      }
+    } else if (targetMode === "solar") {
+      if (smartId && isSmartOn) {
+        this._hass.callService("switch", "turn_off", { entity_id: smartId });
+      }
+      if (solarId && !isSolarOn) {
+        this._hass.callService("switch", "turn_on", { entity_id: solarId });
+      }
+    } else {
+      if (smartId && isSmartOn) {
+        this._hass.callService("switch", "turn_off", { entity_id: smartId });
+      }
+      if (solarId && isSolarOn) {
+        this._hass.callService("switch", "turn_off", { entity_id: solarId });
+      }
+    }
   }
 
   _setNumberValue(key, rawValue) {
@@ -802,11 +924,14 @@ class SmartEvChargingCard extends HTMLElement {
       Boolean(cfg.show_selected_quarters) &&
       (!autoHide ? optOn || selectedQuarters.length > 0 : optOn && selectedQuarters.length > 0);
 
-    const showSmartBtn = Boolean(cfg.show_smart_button) && Boolean(smartSw);
+    const showSmartChoice = Boolean(cfg.show_smart_button) && Boolean(smartSw);
+    const showSolarChoice =
+      Boolean(cfg.show_solar_button) && (!autoHide || solarExists);
+    const showModeSelector =
+      Boolean(cfg.show_mode_selector) && (showSmartChoice || showSolarChoice);
+
     const showBoostBtn = Boolean(cfg.show_boost_button) && Boolean(boostSw);
     const showOptimizeBtn = Boolean(cfg.show_optimize_button) && Boolean(optSw);
-    const showSolarBtn =
-      Boolean(cfg.show_solar_button) && (autoHide ? solarExists : Boolean(solarSw));
     const showScheduleBtn =
       Boolean(cfg.show_schedule_button) && Boolean(scheduleEntityId);
     // Huvudströmbrytaren visas om show_main_switch_button: true, ELLER automatiskt som varningsknapp om den råkar vara AV!
@@ -814,14 +939,10 @@ class SmartEvChargingCard extends HTMLElement {
       Boolean(mainSwitchEntityId) &&
       (Boolean(cfg.show_main_switch_button) || !mainSwitchOn);
 
+    const showQuickButtons =
+      showBoostBtn || showOptimizeBtn || showScheduleBtn || showMainSwitchBtn;
     const showControlsSection =
-      Boolean(cfg.show_controls) &&
-      (showSmartBtn ||
-        showBoostBtn ||
-        showOptimizeBtn ||
-        showSolarBtn ||
-        showScheduleBtn ||
-        showMainSwitchBtn);
+      Boolean(cfg.show_controls) && (showModeSelector || showQuickButtons);
 
     const showMaxPriceCtrl = Boolean(cfg.show_max_price) && Boolean(maxPriceSt);
     const showMaxDurCtrl = Boolean(cfg.show_max_duration) && Boolean(maxDurSt);
@@ -1059,22 +1180,110 @@ class SmartEvChargingCard extends HTMLElement {
     const isScheduleDomain =
       scheduleEntityId && scheduleEntityId.startsWith("schedule.");
 
-    const controlsHtml = showControlsSection
+    // Aktivt val i Laddningsläge-kontrollen ("off" | "smart" | "solar")
+    const selectedModeKey = smartOn
+      ? "smart"
+      : solarExists && solarOn
+        ? "solar"
+        : "off";
+    const modeMeta =
+      selectedModeKey === "smart"
+        ? {
+            icon: "mdi:flash-auto",
+            toneClass: "mode-tone-smart",
+            hint: "Pris- & tidsstyrd laddning aktiv",
+          }
+        : selectedModeKey === "solar"
+          ? {
+              icon: "mdi:solar-power-variant",
+              toneClass: "mode-tone-solar",
+              hint: "Laddar efter solöverskott",
+            }
+          : {
+              icon: "mdi:power-standby",
+              toneClass: "mode-tone-off",
+              hint: "Automatisk laddning avstängd",
+            };
+
+    const modeOptions = [{ key: "off", label: "Av", icon: "mdi:power-standby", disabled: false }];
+    if (showSmartChoice) {
+      modeOptions.push({
+        key: "smart",
+        label: "Smartladda",
+        icon: "mdi:flash-auto",
+        disabled: false,
+      });
+    }
+    if (showSolarChoice) {
+      modeOptions.push({
+        key: "solar",
+        label: solarExists ? "Solenergiladda" : "Solenergiladda (inaktiverad)",
+        icon: "mdi:solar-power-variant",
+        disabled: !solarExists,
+      });
+    }
+
+    const useSegmentedMode = String(cfg.mode_selector_style || "dropdown") === "segmented";
+    const modeSelectorHtml = showModeSelector
+      ? useSegmentedMode
+        ? `
+          <div class="mode-segmented-wrap">
+            <div class="mode-seg-label">
+              <ha-icon icon="${escapeHtml(modeMeta.icon)}"></ha-icon>
+              <span>Laddningsläge</span>
+            </div>
+            <div class="mode-segmented" role="tablist" aria-label="Laddningsläge">
+              ${modeOptions
+                .map(
+                  (opt) => `
+                  <button
+                    type="button"
+                    class="seg-btn ${selectedModeKey === opt.key ? `seg-active seg-${opt.key}` : ""}"
+                    data-mode-btn="${escapeHtml(opt.key)}"
+                    ${opt.disabled ? 'disabled title="Aktivera sol-entiteter under Konfigurera i integrationen"' : ""}
+                  >
+                    <ha-icon icon="${escapeHtml(opt.icon)}"></ha-icon>
+                    <span>${escapeHtml(opt.key === "solar" ? "Solenergiladda" : opt.label)}</span>
+                  </button>
+                `
+                )
+                .join("")}
+            </div>
+          </div>
+        `
+        : `
+          <div class="mode-dropdown-row ${modeMeta.toneClass}">
+            <div class="mode-info">
+              <div class="mode-icon-box">
+                <ha-icon icon="${escapeHtml(modeMeta.icon)}"></ha-icon>
+              </div>
+              <div>
+                <div class="mode-title">Laddningsläge</div>
+                <div class="mode-hint">${escapeHtml(modeMeta.hint)}</div>
+              </div>
+            </div>
+            <div class="mode-select-wrap">
+              <select class="ha-select mode-select" data-mode-select="true" aria-label="Välj laddningsläge">
+                ${modeOptions
+                  .map(
+                    (opt) => `
+                    <option
+                      value="${escapeHtml(opt.key)}"
+                      ${selectedModeKey === opt.key ? "selected" : ""}
+                      ${opt.disabled ? "disabled" : ""}
+                    >${escapeHtml(opt.label)}</option>
+                  `
+                  )
+                  .join("")}
+              </select>
+            </div>
+          </div>
+        `
+      : "";
+
+    const quickButtonsHtml = showQuickButtons
       ? `
         <div class="controls-grid">
-          ${
-            showSmartBtn
-              ? `
-              <button type="button" class="toggle-btn ${smartOn ? "active active-primary" : ""}" data-toggle="smart_switch">
-                <ha-icon icon="mdi:flash-auto"></ha-icon>
-                <div class="btn-text">
-                  <span class="btn-title">Aktivera Smart laddning</span>
-                  <span class="btn-state">${smartOn ? "På" : "Av"}</span>
-                </div>
-              </button>
-            `
-              : ""
-          }
           ${
             showBoostBtn
               ? `
@@ -1096,19 +1305,6 @@ class SmartEvChargingCard extends HTMLElement {
                 <div class="btn-text">
                   <span class="btn-title">Billigaste kvartar</span>
                   <span class="btn-state">${optOn ? "På" : "Av"}</span>
-                </div>
-              </button>
-            `
-              : ""
-          }
-          ${
-            showSolarBtn
-              ? `
-              <button type="button" class="toggle-btn ${solarOn ? "active active-gold" : ""}" data-toggle="solar_switch">
-                <ha-icon icon="mdi:solar-power-variant"></ha-icon>
-                <div class="btn-text">
-                  <span class="btn-title">Aktivera solenergiladdning</span>
-                  <span class="btn-state">${solarOn ? "På" : "Av"}</span>
                 </div>
               </button>
             `
@@ -1154,6 +1350,15 @@ class SmartEvChargingCard extends HTMLElement {
             `
               : ""
           }
+        </div>
+      `
+      : "";
+
+    const controlsHtml = showControlsSection
+      ? `
+        <div class="controls-section">
+          ${modeSelectorHtml}
+          ${quickButtonsHtml}
         </div>
       `
       : "";
@@ -1341,6 +1546,20 @@ class SmartEvChargingCard extends HTMLElement {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-toggle");
         if (key) this._toggleSwitch(key);
+      });
+    });
+
+    root.querySelectorAll("[data-mode-select]").forEach((sel) => {
+      sel.addEventListener("change", (ev) => {
+        this._setChargingMode(ev.target.value);
+      });
+      sel.addEventListener("blur", () => this._flushPendingRender());
+    });
+
+    root.querySelectorAll("[data-mode-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.getAttribute("data-mode-btn");
+        if (mode) this._setChargingMode(mode);
       });
     });
 
@@ -1709,7 +1928,144 @@ class SmartEvChargingCard extends HTMLElement {
       }
       .quarters-empty { font-size: 0.78rem; color: var(--secondary-text-color); }
 
-      /* Styrknappar */
+      /* Lägesväljare (Dropdown & Segmenterad) + Styrknappar */
+      .controls-section {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .mode-dropdown-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 11px 13px;
+        border-radius: 14px;
+        background: var(--ev-surface);
+        border: 1px solid var(--ev-border);
+        transition: all 0.18s ease;
+      }
+      .mode-dropdown-row.mode-tone-smart {
+        background: rgba(16, 185, 129, 0.11);
+        border-color: rgba(16, 185, 129, 0.38);
+      }
+      .mode-dropdown-row.mode-tone-solar {
+        background: rgba(234, 179, 8, 0.13);
+        border-color: rgba(234, 179, 8, 0.42);
+      }
+      .mode-info {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        min-width: 0;
+      }
+      .mode-icon-box {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(100, 116, 139, 0.14);
+        color: var(--secondary-text-color);
+        flex-shrink: 0;
+      }
+      .mode-tone-smart .mode-icon-box {
+        background: rgba(16, 185, 129, 0.2);
+        color: #10b981;
+      }
+      .mode-tone-solar .mode-icon-box {
+        background: rgba(234, 179, 8, 0.22);
+        color: #eab308;
+      }
+      .mode-icon-box ha-icon { --mdc-icon-size: 20px; }
+      .mode-title {
+        font-size: 0.85rem;
+        font-weight: 750;
+        color: var(--primary-text-color);
+        line-height: 1.2;
+      }
+      .mode-hint {
+        font-size: 0.73rem;
+        color: var(--secondary-text-color);
+        margin-top: 2px;
+      }
+      .mode-select {
+        min-width: 158px;
+        max-width: 210px;
+        font-size: 0.85rem;
+        font-weight: 700;
+        padding: 8px 11px;
+        background: var(--card-background-color, var(--ha-card-background, #ffffff));
+      }
+
+      /* Segmenterad lägesväxlare */
+      .mode-segmented-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .mode-seg-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.78rem;
+        font-weight: 700;
+        color: var(--secondary-text-color);
+        padding-left: 2px;
+      }
+      .mode-seg-label ha-icon { --mdc-icon-size: 16px; color: var(--ev-accent); }
+      .mode-segmented {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+        gap: 5px;
+        padding: 4px;
+        border-radius: 13px;
+        background: var(--ev-surface);
+        border: 1px solid var(--ev-border);
+      }
+      .seg-btn {
+        appearance: none;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--secondary-text-color);
+        border-radius: 9px;
+        padding: 8px 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        font-family: inherit;
+        cursor: pointer;
+        transition: all 0.16s ease;
+      }
+      .seg-btn ha-icon { --mdc-icon-size: 17px; }
+      .seg-btn:hover:not(:disabled) {
+        color: var(--primary-text-color);
+      }
+      .seg-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .seg-btn.seg-active.seg-off {
+        background: var(--card-background-color, var(--ha-card-background, #ffffff));
+        color: var(--primary-text-color);
+        border-color: var(--ev-border);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      }
+      .seg-btn.seg-active.seg-smart {
+        background: rgba(16, 185, 129, 0.18);
+        color: #10b981;
+        border-color: rgba(16, 185, 129, 0.42);
+      }
+      .seg-btn.seg-active.seg-solar {
+        background: rgba(234, 179, 8, 0.2);
+        color: #eab308;
+        border-color: rgba(234, 179, 8, 0.45);
+      }
+
       .controls-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
@@ -1759,6 +2115,8 @@ class SmartEvChargingCard extends HTMLElement {
 
       .toggle-btn.active-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.5); }
       .toggle-btn.active-danger ha-icon, .toggle-btn.active-danger .btn-state { color: #ef4444; font-weight: 700; }
+
+      .toggle-btn.btn-disabled { opacity: 0.55; cursor: not-allowed; }
 
       /* Snabbinställningar */
       .settings-panel {
@@ -1856,13 +2214,14 @@ const EDITOR_GROUPS = [
     ],
   },
   {
-    heading: "Knappar i kortet (visa / göm)",
+    heading: "Lägesväljare & knappar i kortet (visa / göm)",
     items: [
-      { key: "show_controls", label: "Visa knappraden" },
-      { key: "show_smart_button", label: "Knapp: Aktivera Smart laddning" },
+      { key: "show_controls", label: "Visa styrsektionen" },
+      { key: "show_mode_selector", label: "Lägesväljare (Av / Smartladda / Solenergiladda)" },
+      { key: "show_smart_button", label: "Val i lägesväljare: Smartladda" },
+      { key: "show_solar_button", label: "Val i lägesväljare: Solenergiladda" },
       { key: "show_boost_button", label: "Knapp: Ladda nu (Boost)" },
       { key: "show_optimize_button", label: "Knapp: Billigaste kvartar" },
-      { key: "show_solar_button", label: "Knapp: Aktivera solenergiladdning" },
       { key: "show_schedule_button", label: "Knapp: Laddningstider veckoschema" },
       { key: "show_main_switch_button", label: "Knapp: Huvudbrytare laddbox (visas alltid om AV)" },
     ],
@@ -1992,6 +2351,13 @@ class SmartEvChargingCardEditor extends HTMLElement {
             <input type="number" id="ed-step" step="0.05" min="0.01" max="2" value="${Number(cfg.price_step || 0.1)}" />
           </label>
         </div>
+        <label class="ed-field">
+          <span>Stil på Laddningsläge (Smartladda / Solenergiladda)</span>
+          <select id="ed-mode-style" style="padding:8px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.4);background:var(--card-background-color,#fff);color:var(--primary-text-color);font-size:0.86rem;">
+            <option value="dropdown" ${cfg.mode_selector_style !== "segmented" ? "selected" : ""}>Rullgardinsmeny (Dropdown – standard)</option>
+            <option value="segmented" ${cfg.mode_selector_style === "segmented" ? "selected" : ""}>Segmenterad växlare (Flikar bredvid varandra)</option>
+          </select>
+        </label>
         ${groupsHtml}
       </div>
     `;
@@ -2009,6 +2375,12 @@ class SmartEvChargingCardEditor extends HTMLElement {
         if (!Number.isNaN(val) && val > 0) {
           this._emitConfigChanged({ ...this._config, price_step: val });
         }
+      });
+    }
+    const modeStyleSel = this.shadowRoot.getElementById("ed-mode-style");
+    if (modeStyleSel) {
+      modeStyleSel.addEventListener("change", (ev) => {
+        this._emitConfigChanged({ ...this._config, mode_selector_style: ev.target.value });
       });
     }
     this.shadowRoot.querySelectorAll("[data-ed-bool]").forEach((cb) => {

@@ -130,8 +130,12 @@ async def _async_register_frontend_card(hass: HomeAssistant) -> None:
             )
         ]
     )
+    card_mtime = int(card_path.stat().st_mtime)
     try:
-        add_extra_js_url(hass, f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}")
+        add_extra_js_url(
+            hass,
+            f"{FRONTEND_CARD_URL}?v={INTEGRATION_VERSION}-{card_mtime}",
+        )
     except KeyError:
         _COMPONENT_LOGGER.debug(
             "Frontend UrlManager var inte initierad vid registrering av %s.",

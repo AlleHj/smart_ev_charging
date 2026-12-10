@@ -104,7 +104,7 @@ Innan du lägger till **Avancerad Elbilsladdning** måste följande två integra
 Samtliga entiteter grupperas under tjänsteenheten **Avancerad Elbilsladdning**:
 
 ### Alltid tillgängliga entiteter
-* `switch.<namn>_aktivera_smart_laddning` (`smart_charging_enabled`) – Slår på/av automatisk Pris/Tid-laddning.
+* `switch.<namn>_aktivera_smart_laddning` (`smart_charging_enabled`) – **Smartladda** (slår på/av automatisk Pris/Tid-laddning).
 * `switch.<namn>_ladda_nu_boost` (`boost_charge_now`) – Tvingar omedelbar laddning oavsett pris/schema/maxtid; slås automatiskt av när laddkabeln kopplas ur.
 * `switch.<namn>_optimera_billigaste_kvartar` (`optimize_cheapest_quarters`) – Väljer de billigaste kvartarna inom pristaket när en `Max laddtid` (`1 h`–`8 h`) är vald.
 * `number.<namn>_max_elpris` (`max_charging_price`) – Pristak i `SEK/kWh` (`-5,00` till `20,00`, steg `0,01`, standard `1,50`).
@@ -146,7 +146,8 @@ Integrationen levereras med ett **inbyggt, skräddarsytt Lovelace Custom Card** 
 
 * **Automatisk entitetsupptäckt:** Kortet hittar själv alla dina `smart_ev_charging`-entiteter (även om du döpt om dem).
 * **Inbyggd kvartsprisgraf, svenska Easee-statusar & SoC-mål:** Visar kommande kvartar med streckad pristakslinje och markerade utvalda laddkvartar, svensk laddarstatus, klickbar `SoC % → Mål %`, kostnad, tid, veckoschema (öppnar schemaredigeraren direkt vid tryck) och laddboxens huvudbrytare.
-* **Visa/göm knappar och sektioner både i kod (`show_*`) och i visuell editor:** Varje knapp (inklusive *Aktivera Smart laddning*, *Aktivera solenergiladdning*, *Ladda nu (Boost)*, *Billigaste kvartar*, *Laddningstider schema* och *Huvudbrytare*), graf, sifferruta och inställningsrad kan slås på/av med `true` / `false` i YAML **eller** via kryssrutor när du trycker på pennan (*Redigera kort*) i Home Assistant.
+* **Smidig lägesväljare (`Av` / `Smartladda` / `Solenergiladda`):** Välj mellan en snygg rullgardinsmeny (`mode_selector_style: dropdown`, standard) eller en segmenterad flikkontroll (`mode_selector_style: segmented`) där endast ett läge är aktivt åt gången.
+* **Visa/göm knappar och sektioner både i kod (`show_*`) och i visuell editor:** Varje del (lägesväljaren för *Smartladda* / *Solenergiladda*, *Ladda nu (Boost)*, *Billigaste kvartar*, *Laddningstider schema*, *Huvudbrytare*, prisgraf, sifferrutor och reglage) kan slås på/av med `true` / `false` i YAML **eller** via kryssrutor när du trycker på pennan (*Redigera kort*) i Home Assistant.
 * **Smart auto-döljning (`auto_hide: true`):** Döljer automatiskt solknappar när solenergi är avstängt i integrationens inställningar, samt *Färdig senast* och *Utvalda kvartar* när *Billigaste kvartar* är AV (och visar alltid en röd varningsknapp om laddboxens huvudbrytare råkat stängas av).
 
 Välj **Avancerad Elbilsladdning** i kortväljaren (eller lägg till ett **Manuellt kort**) och använd:
@@ -157,6 +158,7 @@ title: Avancerad Elbilsladdning
 auto_hide: true
 compact: false
 price_step: 0.10
+mode_selector_style: dropdown    # "dropdown" (standard) eller "segmented"
 
 # Visa / göm informationspaneler & prisgraf (true / false)
 show_header: true
@@ -170,14 +172,15 @@ show_duration: true
 show_last_cost: true
 show_selected_quarters: true
 
-# Visa / göm styrknappar (true / false)
+# Visa / göm lägesväljare & styrknappar (true / false)
 show_controls: true
-show_smart_button: true
-show_boost_button: true
-show_optimize_button: true
-show_solar_button: true
-show_schedule_button: true
-show_main_switch_button: false
+show_mode_selector: true         # Dropdown/flikar: Av / Smartladda / Solenergiladda
+show_smart_button: true          # Smartladda
+show_solar_button: true          # Solenergiladda
+show_boost_button: true          # Ladda nu (Boost)
+show_optimize_button: true       # Billigaste kvartar
+show_schedule_button: true       # Laddningstider schema (öppnar schemat)
+show_main_switch_button: false   # Huvudbrytare laddbox (visas alltid om AV)
 
 # Visa / göm reglage i kortet (true / false)
 show_settings: true

@@ -25,6 +25,11 @@ title: Avancerad Elbilsladdning
 compact: false
 price_step: 0.10
 
+# Stil på kontrollen för Laddningsläge ("Av", "Smartladda", "Solenergiladda"):
+#   dropdown  = Snygg rullgardinsmeny med ikon (standard)
+#   segmented = Flik-/pillerkontroll bredvid varandra
+mode_selector_style: dropdown
+
 # Smart auto-döljning (true = döljer automatiskt t.ex. "Aktivera solenergiladdning"
 # när sol-entiteter är avstängda i integrationens inställningar, samt "Färdig senast"
 # och "Utvalda kvartar" när "Billigaste kvartar" är AV. Sätt till false om du vill
@@ -43,12 +48,13 @@ show_duration: true             # Ruta: Laddad tid + progressbar mot Max laddtid
 show_last_cost: true            # Ruta: Senaste laddningskostnad (kr, kWh, laddtid)
 show_selected_quarters: true    # Tidslinje-brickor med utvalda billigaste kvartar
 
-# --- Visa / göm styrknappar (true / false) ---
-show_controls: true             # Hela knappraden
-show_smart_button: true         # Knapp: Aktivera Smart laddning (På/Av)
+# --- Visa / göm lägesväljare & styrknappar (true / false) ---
+show_controls: true             # Hela styrsektionen
+show_mode_selector: true        # Lägesväljare ("Av", "Smartladda", "Solenergiladda")
+show_smart_button: true         # Inkludera valet "Smartladda"
+show_solar_button: true         # Inkludera valet "Solenergiladda"
 show_boost_button: true         # Knapp: Ladda nu (Boost)
 show_optimize_button: true      # Knapp: Billigaste kvartar (På/Av)
-show_solar_button: true         # Knapp: Aktivera solenergiladdning (På/Av)
 show_schedule_button: true      # Knapp: Laddningstider schema (öppnar veckoschemat vid tryck!)
 show_main_switch_button: false  # Knapp: Huvudbrytare laddbox (visas ändå automatiskt som varning om AV!)
 
@@ -113,7 +119,7 @@ show_solar_settings: true       # Reglage för Solenergibuffert (W) & Minsta sol
 #     cards:
 #       - type: tile
 #         entity: switch.avancerad_elbilsladdning_aktivera_smart_laddning
-#         name: Aktivera Smart laddning
+#         name: Smartladda
 #         icon: mdi:flash-auto
 #         color: green
 #         tap_action:
@@ -134,7 +140,7 @@ show_solar_settings: true       # Reglage för Solenergibuffert (W) & Minsta sol
 #           action: toggle
 #       - type: tile
 #         entity: switch.avancerad_elbilsladdning_aktivera_solenergiladdning
-#         name: Aktivera solenergiladdning
+#         name: Solenergiladda
 #         icon: mdi:solar-power-variant
 #         color: yellow
 #         tap_action:
