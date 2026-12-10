@@ -4,7 +4,7 @@
 from typing import Final
 
 DOMAIN: Final[str] = "smart_ev_charging"
-INTEGRATION_VERSION: Final[str] = "1.0.1"
+INTEGRATION_VERSION: Final[str] = "1.1.0"
 DEFAULT_NAME: Final[str] = "Avancerad Elbilsladdning"
 
 # Externa integrationsdomäner som komponenten samverkar med

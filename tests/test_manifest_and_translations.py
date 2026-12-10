@@ -60,6 +60,7 @@ def test_non_production_files_removed_from_component() -> None:
     for expected_token in (
         "auto_hide",
         "mode_selector_style",
+        "show_connection_badge",
         "show_mode_selector",
         "show_price_chart",
         "show_smart_button",
@@ -72,6 +73,8 @@ def test_non_production_files_removed_from_component() -> None:
         "show_last_cost",
         "show_selected_quarters",
         "show_ready_by",
+        "Bil ansluten",
+        "Ej ansluten",
         "Smartladda",
         "Solenergiladda",
     ):
