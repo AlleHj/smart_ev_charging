@@ -11,35 +11,59 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.6.0";
 
-// Standardordning på kortets sektioner (uppifrån och ned) samt sifferrutor (vänster -> höger).
-// Kan ändras via YAML (section_order / metric_order) eller i kortredigerarens ordningslista.
-const DEFAULT_SECTION_ORDER = [
+// Standardordning (uppifrån och ned) på ALLA enskilda rutor i kortet. Varje ruta kan flyttas
+// fritt före/efter vilken annan ruta som helst via YAML (layout_order) eller dra-och-släpp
+// / upp-ned-pilar i kortredigeraren. Sammanhängande rutor av samma typ grupperas automatiskt.
+const DEFAULT_LAYOUT_ORDER = [
   "header",
   "banner",
   "chart",
-  "metrics",
+  "tile_price",
+  "tile_cost",
+  "tile_duration",
+  "tile_last_cost",
   "quarters",
-  "controls",
-  "settings",
+  "mode_selector",
+  "btn_boost",
+  "btn_optimize",
+  "btn_schedule",
+  "btn_main_switch",
+  "set_max_price",
+  "set_max_duration",
+  "set_ready_by",
+  "set_solar_buffer",
+  "set_solar_min",
 ];
-const DEFAULT_METRIC_ORDER = ["price", "cost", "duration", "last_cost"];
-const SECTION_LABELS = {
-  header: "Sidhuvud (titel & läge)",
+const LAYOUT_LABELS = {
+  header: "Sidhuvud (titel, anslutning & läge)",
   banner: "Prognos- & beslutsruta",
   chart: "Kvartsprisgraf",
-  metrics: "Sifferrutor (Elpris, Kostnad, Tid)",
+  tile_price: "Ruta: Elpris nu",
+  tile_cost: "Ruta: Pågående laddningskostnad",
+  tile_duration: "Ruta: Laddad tid",
+  tile_last_cost: "Ruta: Senaste laddning",
   quarters: "Utvalda billigaste kvartar",
-  controls: "Lägesväljare & knappar",
-  settings: "Snabbinställningar",
+  mode_selector: "Laddningsläge (Av / Smartladda / Solenergiladda)",
+  btn_boost: "Knapp: Ladda nu (Boost)",
+  btn_optimize: "Knapp: Billigaste kvartar",
+  btn_schedule: "Knapp: Laddningstider schema",
+  btn_main_switch: "Knapp: Huvudbrytare laddbox",
+  set_max_price: "Inställning: Max elpris (pristak)",
+  set_max_duration: "Inställning: Max laddtid",
+  set_ready_by: "Inställning: Färdig senast",
+  set_solar_buffer: "Inställning: Solenergibuffert",
+  set_solar_min: "Inställning: Minsta laddström solenergi",
 };
-const METRIC_LABELS = {
-  price: "Ruta: Elpris nu",
-  cost: "Ruta: Pågående laddningskostnad",
-  duration: "Ruta: Laddad tid",
-  last_cost: "Ruta: Senaste laddning",
-};
+
+/** Returnerar rutans grupptyp (sammanhängande rutor av samma typ delar behållare). */
+function layoutKind(key) {
+  if (key.startsWith("tile_")) return "tile";
+  if (key === "mode_selector" || key.startsWith("btn_")) return "ctrl";
+  if (key.startsWith("set_")) return "setting";
+  return "single";
+}
 
 /**
  * Normaliserar en ordningslista: behåller giltiga unika nycklar i användarens ordning och
@@ -65,9 +89,8 @@ const DEFAULT_CONFIG = {
   price_step: 0.1,
   // Stil på lägesväljaren för Av / Smartladda / Solenergiladda: "dropdown" eller "segmented"
   mode_selector_style: "dropdown",
-  // Ordning på sektioner och sifferrutor (standard = nuvarande layout)
-  section_order: [...DEFAULT_SECTION_ORDER],
-  metric_order: [...DEFAULT_METRIC_ORDER],
+  // Ordning på varje enskild ruta (standard = nuvarande layout)
+  layout_order: [...DEFAULT_LAYOUT_ORDER],
   // Informationspaneler & graf (true / false)
   show_header: true,
   show_connection_badge: true,
@@ -1294,7 +1317,7 @@ class SmartEvChargingCard extends HTMLElement {
       : "";
 
     const metricTiles = {
-          price:
+          tile_price:
             showPriceTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(attrs.price_entity_id || this._resolvedEntities.max_price || "")}">
@@ -1317,7 +1340,7 @@ class SmartEvChargingCard extends HTMLElement {
               </div>
             `
               : "",
-          cost:
+          tile_cost:
             showCostTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.session_cost || "")}">
@@ -1343,7 +1366,7 @@ class SmartEvChargingCard extends HTMLElement {
               </div>
             `
               : "",
-          duration:
+          tile_duration:
             showDurationTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.charged_duration || "")}">
@@ -1369,7 +1392,7 @@ class SmartEvChargingCard extends HTMLElement {
               </div>
             `
               : "",
-          last_cost:
+          tile_last_cost:
             showLastCostTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.last_session_cost || "")}">
@@ -1394,10 +1417,9 @@ class SmartEvChargingCard extends HTMLElement {
               : "",
     };
 
-    const metricOrder = normalizeOrder(cfg.metric_order, DEFAULT_METRIC_ORDER);
-    const metricsHtml = showAnyMetric
-      ? `<div class="metrics-grid">${metricOrder.map((k) => metricTiles[k] || "").join("")}</div>`
-      : "";
+    if (!showAnyMetric) {
+      for (const k of Object.keys(metricTiles)) metricTiles[k] = "";
+    }
 
     const quartersHtml = showQuartersSection
       ? `
@@ -1523,10 +1545,8 @@ class SmartEvChargingCard extends HTMLElement {
         `
       : "";
 
-    const quickButtonsHtml = showQuickButtons
-      ? `
-        <div class="controls-grid">
-          ${
+    const buttonItems = {
+          btn_boost:
             showBoostBtn
               ? `
               <button type="button" class="toggle-btn ${boostOn ? "active active-amber" : ""}" data-toggle="boost_switch">
@@ -1537,9 +1557,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </button>
             `
-              : ""
-          }
-          ${
+              : "",
+          btn_optimize:
             showOptimizeBtn
               ? `
               <button type="button" class="toggle-btn ${optOn ? "active active-indigo" : ""}" data-toggle="optimize_switch">
@@ -1550,9 +1569,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </button>
             `
-              : ""
-          }
-          ${
+              : "",
+          btn_schedule:
             showScheduleBtn
               ? `
               <button
@@ -1573,9 +1591,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </button>
             `
-              : ""
-          }
-          ${
+              : "",
+          btn_main_switch:
             showMainSwitchBtn
               ? `
               <button
@@ -1590,20 +1607,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </button>
             `
-              : ""
-          }
-        </div>
-      `
-      : "";
-
-    const controlsHtml = showControlsSection
-      ? `
-        <div class="controls-section">
-          ${modeSelectorHtml}
-          ${quickButtonsHtml}
-        </div>
-      `
-      : "";
+              : "",
+    };
 
     const priceStep = Number(cfg.price_step) > 0 ? Number(cfg.price_step) : 0.1;
     const maxPriceVal = maxPriceSt ? Number(maxPriceSt.state) : 1.5;
@@ -1612,10 +1617,8 @@ class SmartEvChargingCard extends HTMLElement {
     const readyOptions =
       (readyBySt && Array.isArray(readyBySt.attributes.options) && readyBySt.attributes.options) || [];
 
-    const settingsHtml = showSettingsSection
-      ? `
-        <div class="settings-panel">
-          ${
+    const settingItems = {
+          set_max_price:
             showMaxPriceCtrl
               ? `
               <div class="setting-row">
@@ -1642,9 +1645,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          set_max_duration:
             showMaxDurCtrl
               ? `
               <div class="setting-row">
@@ -1667,9 +1669,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </select>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          set_ready_by:
             showReadyByCtrl
               ? `
               <div class="setting-row">
@@ -1692,9 +1693,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </select>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          set_solar_buffer:
             showSolarSettingsCtrl && solarBufSt
               ? `
               <div class="setting-row">
@@ -1720,9 +1720,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          set_solar_min:
             showSolarSettingsCtrl && solarMinASt
               ? `
               <div class="setting-row">
@@ -1748,24 +1747,71 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-        </div>
-      `
-      : "";
+              : "",
+    };
 
-    const sectionHtmlMap = {
+    // Varje ruta är ett eget block. Dolda rutor blir tomma strängar och hoppas över.
+    const itemHtml = {
       header: headerHtml,
       banner: bannerHtml,
       chart: priceChartHtml,
-      metrics: metricsHtml,
       quarters: quartersHtml,
-      controls: controlsHtml,
-      settings: settingsHtml,
+      mode_selector: showControlsSection ? modeSelectorHtml : "",
+      ...metricTiles,
+      ...Object.fromEntries(
+        Object.entries(buttonItems).map(([k, v]) => [k, showControlsSection ? v : ""])
+      ),
+      ...Object.fromEntries(
+        Object.entries(settingItems).map(([k, v]) => [k, showSettingsSection ? v : ""])
+      ),
     };
-    const orderedSectionsHtml = normalizeOrder(cfg.section_order, DEFAULT_SECTION_ORDER)
-      .map((k) => sectionHtmlMap[k] || "")
-      .join("");
+
+    // Gruppera sammanhängande rutor av samma typ i rätt behållare (rutnät / panel)
+    const layoutKeys = normalizeOrder(cfg.layout_order, DEFAULT_LAYOUT_ORDER).filter(
+      (k) => itemHtml[k]
+    );
+    const orderedParts = [];
+    for (let i = 0; i < layoutKeys.length; ) {
+      const kind = layoutKind(layoutKeys[i]);
+      let j = i;
+      while (j < layoutKeys.length && layoutKind(layoutKeys[j]) === kind) j++;
+      const run = layoutKeys.slice(i, j);
+      if (kind === "tile") {
+        orderedParts.push(
+          `<div class="metrics-grid">${run.map((k) => itemHtml[k]).join("")}</div>`
+        );
+      } else if (kind === "setting") {
+        orderedParts.push(
+          `<div class="settings-panel">${run.map((k) => itemHtml[k]).join("")}</div>`
+        );
+      } else if (kind === "ctrl") {
+        let inner = "";
+        let btnRun = [];
+        const flushBtns = () => {
+          if (btnRun.length) {
+            inner += `<div class="controls-grid">${btnRun.join("")}</div>`;
+            btnRun = [];
+          }
+        };
+        for (const k of run) {
+          if (k === "mode_selector") {
+            flushBtns();
+            inner += itemHtml[k];
+          } else {
+            btnRun.push(itemHtml[k]);
+          }
+        }
+        flushBtns();
+        orderedParts.push(`<div class="controls-section">${inner}</div>`);
+      } else {
+        orderedParts.push(itemHtml[run[0]]);
+        if (run.length > 1) {
+          orderedParts.push(...run.slice(1).map((k) => itemHtml[k]));
+        }
+      }
+      i = j;
+    }
+    const orderedSectionsHtml = orderedParts.join("");
 
     this.shadowRoot.innerHTML = `
       <style>${this._getStyles()}</style>
@@ -2714,34 +2760,40 @@ class SmartEvChargingCardEditor extends HTMLElement {
       `
     ).join("");
 
-    const renderOrderRows = (keys, labels, listName) =>
-      keys
-        .map(
-          (key, idx) => `
-          <div class="ed-order-row">
-            <span>${idx + 1}. ${escapeHtml(labels[key] || key)}</span>
-            <span class="ed-order-btns">
-              <button type="button" data-ed-move="${listName}:${key}:-1" ${idx === 0 ? "disabled" : ""} aria-label="Flytta upp">▲</button>
-              <button type="button" data-ed-move="${listName}:${key}:1" ${idx === keys.length - 1 ? "disabled" : ""} aria-label="Flytta ned">▼</button>
-            </span>
-          </div>`
-        )
-        .join("");
-    const sectionOrder = normalizeOrder(cfg.section_order, DEFAULT_SECTION_ORDER);
-    const metricOrder = normalizeOrder(cfg.metric_order, DEFAULT_METRIC_ORDER);
+    const layoutOrder = normalizeOrder(cfg.layout_order, DEFAULT_LAYOUT_ORDER);
+    const orderRows = layoutOrder
+      .map(
+        (key, idx) => `
+        <div class="ed-order-row" draggable="true" data-ed-drag="${escapeHtml(key)}">
+          <span class="ed-grip" title="Dra för att flytta">⋮⋮</span>
+          <span class="ed-order-label">${idx + 1}. ${escapeHtml(LAYOUT_LABELS[key] || key)}</span>
+          <span class="ed-order-btns">
+            <button type="button" data-ed-move="${escapeHtml(key)}:-1" ${idx === 0 ? "disabled" : ""} aria-label="Flytta upp">▲</button>
+            <button type="button" data-ed-move="${escapeHtml(key)}:1" ${idx === layoutOrder.length - 1 ? "disabled" : ""} aria-label="Flytta ned">▼</button>
+          </span>
+        </div>`
+      )
+      .join("");
     const orderHtml = `
       <div class="ed-group">
-        <div class="ed-heading">Ordning på rutor i kortet (flytta upp / ned)</div>
-        ${renderOrderRows(sectionOrder, SECTION_LABELS, "section_order")}
-        <div class="ed-heading" style="margin-top:8px">Ordning på sifferrutorna</div>
-        ${renderOrderRows(metricOrder, METRIC_LABELS, "metric_order")}
+        <div class="ed-heading">Ordning på varje ruta – dra och släpp raderna (eller använd ▲/▼)</div>
+        <div class="ed-order-help">Varje ruta kan placeras före eller efter vilken annan ruta som helst. Sammanhängande rutor av samma typ visas tillsammans.</div>
+        ${orderRows}
         <button type="button" class="ed-reset" data-ed-reset-order="1">Återställ standardordning</button>
       </div>
     `;
 
     this.shadowRoot.innerHTML = `
       <style>
-        .ed-order-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.82rem; color: var(--primary-text-color); padding: 3px 0; }
+        .ed-order-row { display: flex; align-items: center; gap: 8px; font-size: 0.82rem; color: var(--primary-text-color); padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; }
+        .ed-order-row[draggable="true"] { cursor: grab; }
+        .ed-order-row.ed-dragging { opacity: 0.4; }
+        .ed-order-row.ed-drop-before { border-top: 2px solid #6366f1; }
+        .ed-order-row.ed-drop-after { border-bottom: 2px solid #6366f1; }
+        .ed-order-row:hover { background: rgba(148, 163, 184, 0.12); }
+        .ed-grip { color: var(--secondary-text-color); letter-spacing: -2px; user-select: none; }
+        .ed-order-label { flex: 1; }
+        .ed-order-help { font-size: 0.76rem; color: var(--secondary-text-color); }
         .ed-order-btns { display: inline-flex; gap: 4px; }
         .ed-order-btns button, .ed-reset {
           border: 1px solid rgba(148, 163, 184, 0.45);
@@ -2830,29 +2882,71 @@ class SmartEvChargingCardEditor extends HTMLElement {
         this._emitConfigChanged({ ...this._config, mode_selector_style: ev.target.value });
       });
     }
+    const commitLayout = (order) => {
+      this._emitConfigChanged({ ...this._config, layout_order: order });
+      this._render();
+    };
     this.shadowRoot.querySelectorAll("[data-ed-move]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const [listName, key, deltaStr] = String(btn.getAttribute("data-ed-move")).split(":");
-        const defaults = listName === "section_order" ? DEFAULT_SECTION_ORDER : DEFAULT_METRIC_ORDER;
-        const order = normalizeOrder(this._config[listName], defaults);
+        const [key, deltaStr] = String(btn.getAttribute("data-ed-move")).split(":");
+        const order = normalizeOrder(this._config.layout_order, DEFAULT_LAYOUT_ORDER);
         const from = order.indexOf(key);
         const to = from + Number(deltaStr);
         if (from < 0 || to < 0 || to >= order.length) return;
         order.splice(to, 0, order.splice(from, 1)[0]);
-        this._emitConfigChanged({ ...this._config, [listName]: order });
-        this._render();
+        commitLayout(order);
+      });
+    });
+
+    // Dra och släpp: släpp en rad i övre halvan av målraden = före, i nedre halvan = efter
+    let dragKey = null;
+    const clearDropMarks = () =>
+      this.shadowRoot
+        .querySelectorAll(".ed-drop-before, .ed-drop-after")
+        .forEach((el) => el.classList.remove("ed-drop-before", "ed-drop-after"));
+    this.shadowRoot.querySelectorAll("[data-ed-drag]").forEach((row) => {
+      row.addEventListener("dragstart", (ev) => {
+        dragKey = row.getAttribute("data-ed-drag");
+        row.classList.add("ed-dragging");
+        if (ev.dataTransfer) {
+          ev.dataTransfer.effectAllowed = "move";
+          ev.dataTransfer.setData("text/plain", dragKey || "");
+        }
+      });
+      row.addEventListener("dragend", () => {
+        dragKey = null;
+        row.classList.remove("ed-dragging");
+        clearDropMarks();
+      });
+      row.addEventListener("dragover", (ev) => {
+        if (!dragKey) return;
+        ev.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const after = ev.clientY > rect.top + rect.height / 2;
+        clearDropMarks();
+        row.classList.add(after ? "ed-drop-after" : "ed-drop-before");
+      });
+      row.addEventListener("drop", (ev) => {
+        ev.preventDefault();
+        const targetKey = row.getAttribute("data-ed-drag");
+        if (!dragKey || !targetKey || dragKey === targetKey) {
+          clearDropMarks();
+          return;
+        }
+        const rect = row.getBoundingClientRect();
+        const after = ev.clientY > rect.top + rect.height / 2;
+        const order = normalizeOrder(this._config.layout_order, DEFAULT_LAYOUT_ORDER).filter(
+          (k) => k !== dragKey
+        );
+        const targetIdx = order.indexOf(targetKey);
+        order.splice(after ? targetIdx + 1 : targetIdx, 0, dragKey);
+        dragKey = null;
+        commitLayout(order);
       });
     });
     const resetBtn = this.shadowRoot.querySelector("[data-ed-reset-order]");
     if (resetBtn) {
-      resetBtn.addEventListener("click", () => {
-        this._emitConfigChanged({
-          ...this._config,
-          section_order: [...DEFAULT_SECTION_ORDER],
-          metric_order: [...DEFAULT_METRIC_ORDER],
-        });
-        this._render();
-      });
+      resetBtn.addEventListener("click", () => commitLayout([...DEFAULT_LAYOUT_ORDER]));
     }
     this.shadowRoot.querySelectorAll("[data-ed-bool]").forEach((cb) => {
       cb.addEventListener("change", (ev) => {
