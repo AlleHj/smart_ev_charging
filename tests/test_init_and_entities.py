@@ -180,7 +180,7 @@ async def test_runtime_data_device_info_conditional_solar_and_unload(
     device = devices[0]
     assert device.entry_type is DeviceEntryType.SERVICE
     assert device.manufacturer == "AlleHj"
-    assert device.sw_version == "1.0.0"
+    assert device.sw_version == INTEGRATION_VERSION
 
     # Aktivera sol-entiteter i options -> sol-entiteter skapas med redan sparade solfält!
     hass.config_entries.async_update_entry(

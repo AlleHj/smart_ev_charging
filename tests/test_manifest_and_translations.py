@@ -2,6 +2,7 @@
 """Verifierar manifest.json, hacs.json, paketstädning och synkroniserade översättningsfiler."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ def test_manifest_and_hacs_metadata() -> None:
     manifest = json.loads((COMPONENT_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["domain"] == "smart_ev_charging"
     assert manifest["name"] == "Avancerad Elbilsladdning"
-    assert manifest["version"] == "1.0.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"]) is not None
     assert manifest["integration_type"] == "service"
     assert manifest["iot_class"] == "local_push"
     assert manifest["after_dependencies"] == [
