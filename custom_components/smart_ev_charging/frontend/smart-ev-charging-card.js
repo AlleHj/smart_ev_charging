@@ -11,7 +11,7 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.4.1";
+const CARD_VERSION = "1.4.2";
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -741,41 +741,6 @@ class SmartEvChargingCard extends HTMLElement {
 
     const hasAnySelected = decoded.some((b) => b.isSelected);
 
-    // Bygg sammanhängande bakgrundszoner + toppmarkörer för utvalda billigaste kvartar
-    // (så även kvartar med 0,00 kr/kWh eller väldigt låga staplar syns kristallklart i grafen!)
-    const selectedZones = [];
-    if (optOn && hasAnySelected) {
-      let runStart = -1;
-      for (let i = 0; i <= count; i++) {
-        const sel = i < count && decoded[i].isSelected;
-        if (sel && runStart === -1) {
-          runStart = i;
-        } else if (!sel && runStart !== -1) {
-          const zoneX = runStart * slotW;
-          const zoneW = (i - runStart) * slotW;
-          selectedZones.push(`
-            <rect
-              x="${zoneX.toFixed(2)}"
-              y="2"
-              width="${zoneW.toFixed(2)}"
-              height="${(svgH - 4).toFixed(2)}"
-              rx="3"
-              class="selected-zone"
-            />
-            <rect
-              x="${zoneX.toFixed(2)}"
-              y="1.5"
-              width="${zoneW.toFixed(2)}"
-              height="3.5"
-              rx="1.75"
-              class="selected-cap"
-            />
-          `);
-          runStart = -1;
-        }
-      }
-    }
-
     const rects = [];
     const midnightLines = [];
     const xTicksHtml = [];
@@ -898,7 +863,6 @@ class SmartEvChargingCard extends HTMLElement {
           </span>
         </div>
         <svg class="price-svg" viewBox="0 0 ${svgW} ${svgH}" preserveAspectRatio="none" role="img" aria-label="Kvartsprisgraf">
-          ${selectedZones.join("")}
           ${midnightLines.join("")}
           ${
             minVal < 0
@@ -2002,14 +1966,6 @@ class SmartEvChargingCard extends HTMLElement {
         height: 100px;
         display: block;
         overflow: visible;
-      }
-      .selected-zone {
-        fill: rgba(99, 102, 241, 0.16);
-        stroke: rgba(99, 102, 241, 0.35);
-        stroke-width: 0.8;
-      }
-      .selected-cap {
-        fill: #6366f1;
       }
       .midnight-line {
         stroke: var(--secondary-text-color);
