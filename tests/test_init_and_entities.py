@@ -3,12 +3,18 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import restore_state as rs
 from homeassistant.helpers.device_registry import DeviceEntryType
+from homeassistant.helpers.json import JSONEncoder
+from homeassistant.util import dt as dt_util
 
 from custom_components.smart_ev_charging import SmartEVChargingRuntimeData
 from custom_components.smart_ev_charging.const import (
@@ -39,12 +45,41 @@ from custom_components.smart_ev_charging.const import (
 )
 from tests.conftest import MockConfigEntry
 
-try:
-    from pytest_homeassistant.common import mock_restore_cache_with_extra_data
-except ImportError:
-    from pytest_homeassistant_custom_component.common import (
-        mock_restore_cache_with_extra_data,
-    )
+
+def _seed_restore_cache(
+    hass: HomeAssistant,
+    states: list[tuple[State, dict[str, Any] | None]],
+) -> None:
+    """Fyller RestoreStateData-cachen kompatibelt med både äldre och 2026+ HA Core (Stable & Dev).
+
+    Nyare Home Assistant Core indexerar återställda tillstånd per `entity_registry_id` via
+    `_async_load_stored_states`, medan `pytest-homeassistant-custom-component` på PyPI enbart
+    sätter det utfasade attributet `data.last_states`.
+    """
+    data = rs.async_get(hass)
+    now = dt_util.utcnow()
+    serialized_items: list[dict[str, Any]] = []
+    stored_by_entity_id: dict[str, rs.StoredState] = {}
+
+    for state, extra_data in states:
+        restored_state = {
+            **state.as_dict(),
+            "attributes": json.loads(
+                json.dumps(dict(state.attributes), cls=JSONEncoder)
+            ),
+        }
+        item: dict[str, Any] = {
+            "state": restored_state,
+            "extra_data": extra_data,
+            "last_seen": now,
+        }
+        serialized_items.append(item)
+        stored_by_entity_id[state.entity_id] = rs.StoredState.from_dict(item)
+
+    if hasattr(data, "_async_load_stored_states"):
+        data._async_load_stored_states(serialized_items)
+    if hasattr(data, "last_states"):
+        data.last_states = stored_by_entity_id
 
 
 async def test_setup_fails_with_entry_not_ready_without_elpris_kvart(
@@ -237,7 +272,7 @@ async def test_restore_state_across_restart_while_connected(
         config_entry=entry,
     )
 
-    mock_restore_cache_with_extra_data(
+    _seed_restore_cache(
         hass,
         [
             (State(smart_sw.entity_id, STATE_ON), None),
