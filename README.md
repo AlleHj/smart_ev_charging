@@ -189,6 +189,11 @@ show_max_price: true
 show_max_duration: true
 show_ready_by: true
 show_solar_settings: true
+
+# Ordning på rutorna (standard = nedan). Ändra ordningen genom att flytta raderna,
+# eller använd upp/ned-pilarna i kortets visuella redigerare. Saknade nycklar läggs till sist.
+section_order: [header, banner, chart, metrics, quarters, controls, settings]
+metric_order: [price, cost, duration, last_cost]
 ```
 
 > Vill du hellre använda en ren Lovelace YAML-mall byggd på 100 % av Home Assistants standardkort (`vertical-stack`, `markdown`, `tile`, `conditional`) ligger båda varianterna färdiga att kopiera i [`custom_components/smart_ev_charging/frontend/dashboard_card.yaml`](custom_components/smart_ev_charging/frontend/dashboard_card.yaml).

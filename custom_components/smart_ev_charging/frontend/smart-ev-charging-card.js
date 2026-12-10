@@ -11,7 +11,52 @@
  * - Stöd för både YAML-kod (show_*: true/false + auto_hide) OCH visuell kortredigerare i Home Assistant UI.
  */
 
-const CARD_VERSION = "1.4.4";
+const CARD_VERSION = "1.5.0";
+
+// Standardordning på kortets sektioner (uppifrån och ned) samt sifferrutor (vänster -> höger).
+// Kan ändras via YAML (section_order / metric_order) eller i kortredigerarens ordningslista.
+const DEFAULT_SECTION_ORDER = [
+  "header",
+  "banner",
+  "chart",
+  "metrics",
+  "quarters",
+  "controls",
+  "settings",
+];
+const DEFAULT_METRIC_ORDER = ["price", "cost", "duration", "last_cost"];
+const SECTION_LABELS = {
+  header: "Sidhuvud (titel & läge)",
+  banner: "Prognos- & beslutsruta",
+  chart: "Kvartsprisgraf",
+  metrics: "Sifferrutor (Elpris, Kostnad, Tid)",
+  quarters: "Utvalda billigaste kvartar",
+  controls: "Lägesväljare & knappar",
+  settings: "Snabbinställningar",
+};
+const METRIC_LABELS = {
+  price: "Ruta: Elpris nu",
+  cost: "Ruta: Pågående laddningskostnad",
+  duration: "Ruta: Laddad tid",
+  last_cost: "Ruta: Senaste laddning",
+};
+
+/**
+ * Normaliserar en ordningslista: behåller giltiga unika nycklar i användarens ordning och
+ * lägger automatiskt till saknade nycklar sist (så inget kan försvinna av misstag).
+ */
+function normalizeOrder(userOrder, defaults) {
+  const result = [];
+  if (Array.isArray(userOrder)) {
+    for (const key of userOrder) {
+      if (defaults.includes(key) && !result.includes(key)) result.push(key);
+    }
+  }
+  for (const key of defaults) {
+    if (!result.includes(key)) result.push(key);
+  }
+  return result;
+}
 
 const DEFAULT_CONFIG = {
   title: "Avancerad Elbilsladdning",
@@ -20,6 +65,9 @@ const DEFAULT_CONFIG = {
   price_step: 0.1,
   // Stil på lägesväljaren för Av / Smartladda / Solenergiladda: "dropdown" eller "segmented"
   mode_selector_style: "dropdown",
+  // Ordning på sektioner och sifferrutor (standard = nuvarande layout)
+  section_order: [...DEFAULT_SECTION_ORDER],
+  metric_order: [...DEFAULT_METRIC_ORDER],
   // Informationspaneler & graf (true / false)
   show_header: true,
   show_connection_badge: true,
@@ -1245,10 +1293,8 @@ class SmartEvChargingCard extends HTMLElement {
         )
       : "";
 
-    const metricsHtml = showAnyMetric
-      ? `
-        <div class="metrics-grid">
-          ${
+    const metricTiles = {
+          price:
             showPriceTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(attrs.price_entity_id || this._resolvedEntities.max_price || "")}">
@@ -1270,9 +1316,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          cost:
             showCostTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.session_cost || "")}">
@@ -1297,9 +1342,8 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          duration:
             showDurationTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.charged_duration || "")}">
@@ -1324,9 +1368,8 @@ class SmartEvChargingCard extends HTMLElement {
                 }
               </div>
             `
-              : ""
-          }
-          ${
+              : "",
+          last_cost:
             showLastCostTile
               ? `
               <div class="metric-tile" data-more-info="${escapeHtml(this._resolvedEntities.last_session_cost || "")}">
@@ -1348,10 +1391,12 @@ class SmartEvChargingCard extends HTMLElement {
                 </div>
               </div>
             `
-              : ""
-          }
-        </div>
-      `
+              : "",
+    };
+
+    const metricOrder = normalizeOrder(cfg.metric_order, DEFAULT_METRIC_ORDER);
+    const metricsHtml = showAnyMetric
+      ? `<div class="metrics-grid">${metricOrder.map((k) => metricTiles[k] || "").join("")}</div>`
       : "";
 
     const quartersHtml = showQuartersSection
@@ -1709,17 +1754,24 @@ class SmartEvChargingCard extends HTMLElement {
       `
       : "";
 
+    const sectionHtmlMap = {
+      header: headerHtml,
+      banner: bannerHtml,
+      chart: priceChartHtml,
+      metrics: metricsHtml,
+      quarters: quartersHtml,
+      controls: controlsHtml,
+      settings: settingsHtml,
+    };
+    const orderedSectionsHtml = normalizeOrder(cfg.section_order, DEFAULT_SECTION_ORDER)
+      .map((k) => sectionHtmlMap[k] || "")
+      .join("");
+
     this.shadowRoot.innerHTML = `
       <style>${this._getStyles()}</style>
       <ha-card class="ev-card tone-${escapeHtml(theme.tone)} ${cfg.compact ? "compact" : ""}">
         <div class="card-inner">
-          ${headerHtml}
-          ${bannerHtml}
-          ${priceChartHtml}
-          ${metricsHtml}
-          ${quartersHtml}
-          ${controlsHtml}
-          ${settingsHtml}
+          ${orderedSectionsHtml}
         </div>
       </ha-card>
     `;
@@ -2662,8 +2714,46 @@ class SmartEvChargingCardEditor extends HTMLElement {
       `
     ).join("");
 
+    const renderOrderRows = (keys, labels, listName) =>
+      keys
+        .map(
+          (key, idx) => `
+          <div class="ed-order-row">
+            <span>${idx + 1}. ${escapeHtml(labels[key] || key)}</span>
+            <span class="ed-order-btns">
+              <button type="button" data-ed-move="${listName}:${key}:-1" ${idx === 0 ? "disabled" : ""} aria-label="Flytta upp">▲</button>
+              <button type="button" data-ed-move="${listName}:${key}:1" ${idx === keys.length - 1 ? "disabled" : ""} aria-label="Flytta ned">▼</button>
+            </span>
+          </div>`
+        )
+        .join("");
+    const sectionOrder = normalizeOrder(cfg.section_order, DEFAULT_SECTION_ORDER);
+    const metricOrder = normalizeOrder(cfg.metric_order, DEFAULT_METRIC_ORDER);
+    const orderHtml = `
+      <div class="ed-group">
+        <div class="ed-heading">Ordning på rutor i kortet (flytta upp / ned)</div>
+        ${renderOrderRows(sectionOrder, SECTION_LABELS, "section_order")}
+        <div class="ed-heading" style="margin-top:8px">Ordning på sifferrutorna</div>
+        ${renderOrderRows(metricOrder, METRIC_LABELS, "metric_order")}
+        <button type="button" class="ed-reset" data-ed-reset-order="1">Återställ standardordning</button>
+      </div>
+    `;
+
     this.shadowRoot.innerHTML = `
       <style>
+        .ed-order-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.82rem; color: var(--primary-text-color); padding: 3px 0; }
+        .ed-order-btns { display: inline-flex; gap: 4px; }
+        .ed-order-btns button, .ed-reset {
+          border: 1px solid rgba(148, 163, 184, 0.45);
+          background: var(--card-background-color, #fff);
+          color: var(--primary-text-color);
+          border-radius: 7px;
+          padding: 3px 9px;
+          cursor: pointer;
+          font-size: 0.8rem;
+        }
+        .ed-order-btns button:disabled { opacity: 0.35; cursor: default; }
+        .ed-reset { margin-top: 6px; align-self: flex-start; }
         .ed-wrap { display: flex; flex-direction: column; gap: 14px; padding: 6px 2px; font-family: inherit; }
         .ed-top { display: grid; grid-template-columns: 1fr 120px; gap: 10px; }
         .ed-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; color: var(--primary-text-color); }
@@ -2714,6 +2804,7 @@ class SmartEvChargingCardEditor extends HTMLElement {
             <option value="segmented" ${cfg.mode_selector_style === "segmented" ? "selected" : ""}>Segmenterad växlare (Flikar bredvid varandra)</option>
           </select>
         </label>
+        ${orderHtml}
         ${groupsHtml}
       </div>
     `;
@@ -2737,6 +2828,30 @@ class SmartEvChargingCardEditor extends HTMLElement {
     if (modeStyleSel) {
       modeStyleSel.addEventListener("change", (ev) => {
         this._emitConfigChanged({ ...this._config, mode_selector_style: ev.target.value });
+      });
+    }
+    this.shadowRoot.querySelectorAll("[data-ed-move]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [listName, key, deltaStr] = String(btn.getAttribute("data-ed-move")).split(":");
+        const defaults = listName === "section_order" ? DEFAULT_SECTION_ORDER : DEFAULT_METRIC_ORDER;
+        const order = normalizeOrder(this._config[listName], defaults);
+        const from = order.indexOf(key);
+        const to = from + Number(deltaStr);
+        if (from < 0 || to < 0 || to >= order.length) return;
+        order.splice(to, 0, order.splice(from, 1)[0]);
+        this._emitConfigChanged({ ...this._config, [listName]: order });
+        this._render();
+      });
+    });
+    const resetBtn = this.shadowRoot.querySelector("[data-ed-reset-order]");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        this._emitConfigChanged({
+          ...this._config,
+          section_order: [...DEFAULT_SECTION_ORDER],
+          metric_order: [...DEFAULT_METRIC_ORDER],
+        });
+        this._render();
       });
     }
     this.shadowRoot.querySelectorAll("[data-ed-bool]").forEach((cb) => {

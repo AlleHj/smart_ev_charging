@@ -59,6 +59,10 @@ show_optimize_button: true      # Knapp: Billigaste kvartar (På/Av)
 show_schedule_button: true      # Knapp: Laddningstider schema (öppnar veckoschemat vid tryck!)
 show_main_switch_button: false  # Knapp: Huvudbrytare laddbox (visas ändå automatiskt som varning om AV!)
 
+# --- Ordning på rutorna (standard visas; flytta raderna för egen ordning) ---
+section_order: [header, banner, chart, metrics, quarters, controls, settings]
+metric_order: [price, cost, duration, last_cost]
+
 # --- Visa / göm reglage & inställningar i kortet (true / false) ---
 show_settings: true             # Hela inställningsdelen längst ner
 show_max_price: true            # +/- reglage och inmatning för Max elpris (SEK/kWh)
